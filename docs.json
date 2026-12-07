@@ -51,15 +51,9 @@
       },
       {
         "tab": "编程",
-        "groups": [
+        "menu": [
           {
-            "group": "开始",
-            "pages": [
-              "programming/overview"
-            ]
-          },
-          {
-            "group": "Java",
+            "item": "Java",
             "pages": [
               "programming/java/overview",
               "programming/java/basics",
@@ -67,7 +61,7 @@
             ]
           },
           {
-            "group": "Python",
+            "item": "Python",
             "pages": [
               "programming/python/overview",
               "programming/python/basics",

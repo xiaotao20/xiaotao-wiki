@@ -154,6 +154,8 @@
 
   // 顶部下拉菜单的子项名称
   function getSubmenuName(path) {
+    if (path.startsWith('/programming/java')) return 'Java'
+    if (path.startsWith('/programming/python')) return 'Python'
     const submenus = {
       '/ai/overview': '大模型基础',
       '/ai/llm-basics': '大模型基础',
