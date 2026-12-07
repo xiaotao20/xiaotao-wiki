@@ -1,0 +1,560 @@
+---
+title: "B 站扫码登录实现教程：二维码、轮询与 Cookie"
+description: "二维码、轮询、Cookie 与前后端联调"
+---
+
+记录日期：2026 年 10 月 19 日
+
+这篇教程记录一个可运行的 B 站扫码登录实现，配套代码在 示例/bilibili扫码登录/。教程里的代码片段都来自这套实现，不是伪代码。
+
+最终效果：
+
+1. 页面显示 B 站官方登录二维码。
+2. 手机用哔哩哔哩 App 扫码。
+3. 页面显示「已扫码，请在手机上确认」。
+4. 手机确认后，页面显示「登录中...」，随后显示真实的昵称、头像、UID 和等级。
+5. `SESSDATA` 等 Cookie 只保存在 Python 服务端内存，不返回给浏览器。
+
+## 一、先理解扫码登录的参与方
+
+```text
+浏览器（本地页面）
+    │  ① 请求本地 /api/qrcode
+    ▼
+本地 Python 服务
+    │  ② 调 B 站 passport generate
+    ▼
+B 站 passport 服务器
+    │  ③ 返回 qrcode_key + 登录 URL
+    ▼
+本地 Python 服务
+    │  ④ 把登录 URL 返回给浏览器
+    ▼
+浏览器用 qrcode.min.js 画二维码
+
+用户手机（已登录 B 站 App）
+    │  ⑤ 扫码，向 B 站确认 qrcode_key
+    ▼
+B 站 passport 服务器
+
+浏览器
+    │  ⑥ 每 1.5 秒请求本地 /api/qrcode/poll
+    ▼
+本地 Python 服务
+    │  ⑦ 带着 qrcode_key 轮询 B 站 poll
+    ▼
+B 站 passport 服务器
+    │  ⑧ 登录成功，Set-Cookie: SESSDATA / bili_jct / DedeUserID
+    ▼
+本地 Python 服务
+    │  ⑨ 用 Cookie 调 /x/web-interface/nav
+    ▼
+B 站 API
+    │  ⑩ 返回昵称、头像、UID、等级
+    ▼
+本地 Python 服务
+    │  ⑪ 只把用户信息返回浏览器，Cookie 留在服务端
+    ▼
+浏览器显示登录成功
+```
+
+关键点：**手机不和你的本地服务通信**。手机只和 B 站通信，向 B 站确认“这个二维码对应的登录请求”。本地服务拿到的是 B 站下发的 Cookie，然后以你的身份调用 B 站 API。
+
+## 二、为什么不能用纯 HTML 实现
+
+二维码本身可以用 JavaScript 画，但真实登录绕不过浏览器的两道限制。
+
+### 2.1 CORS 和 Origin
+
+我实际请求过 B 站 passport 接口，结果如下：
+
+| 请求来源 | 结果 |
+| --- | --- |
+| 不带 `Origin`（curl / 服务端） | 200 |
+| `Origin: https://www.bilibili.com` | 200 |
+| `Origin: http://localhost:3000` | 403 |
+| `Origin: http://127.0.0.1:8000` | 403 |
+
+浏览器从本地页面发跨域请求时，会自动带上 `Origin: http://127.0.0.1:8000`，B 站直接返回 403。第一步“生成二维码”就失败了。
+
+`fetch(..., { mode: 'no-cors' })` 也不行：返回的是 opaque response，读不到状态码和响应体，拿不到 `qrcode_key`。
+
+服务端不受浏览器同源策略约束，可以按接口要求设置 `User-Agent`、`Referer`、`Origin` 等请求头；浏览器不允许页面脚本修改这些“禁止头”。
+
+### 2.2 Cookie 和登录凭证
+
+登录成功后，B 站通过 `Set-Cookie` 下发：
+
+- `SESSDATA`：身份凭证，相当于一张有时效的通行证。
+- `bili_jct`：CSRF token，写操作时使用。
+- `DedeUserID`：用户 ID。
+
+这些 Cookie 属于 `bilibili.com`。本地 `localhost` 页面是第三方来源：
+
+- Safari、Chrome 的第三方 Cookie 策略会拦截或限制。
+- `SESSDATA` 通常是 `HttpOnly`，JavaScript 读不到。
+- 浏览器禁止前端手动设置 `Cookie` 请求头。
+- 调用 `nav` 需要“带 Cookie 的跨域请求”，但 B 站没有给 `localhost` 开 `Access-Control-Allow-Credentials`。
+
+所以纯 HTML 即使拿到二维码，也无法可靠完成“保存 Cookie → 用 Cookie 获取用户信息”。
+
+### 2.3 结论
+
+前端 HTML 负责：展示二维码、轮询自己的后端、切换界面状态。
+
+Python 服务负责：代浏览器请求 B 站、保存 Cookie、给前端提供同源接口。这就是 BFF（Backend for Frontend）模式。
+
+## 三、项目结构
+
+```text
+示例/bilibili扫码登录/
+├── server.py              # Python 标准库 HTTP 服务 + B 站接口代理
+├── index.html             # 扫码登录页面 + 状态轮询
+├── static/
+│   └── qrcode.min.js      # 本地二维码库（qrcodejs，MIT）
+└── README.md              # 运行说明
+```
+
+配套文件：
+
+- server.py
+- index.html
+- README.md
+
+## 四、启动项目
+
+要求 Python 3.10+，不需要 `pip install`。服务端只使用 Python 标准库。
+
+```bash
+cd 示例/bilibili扫码登录
+python3 server.py
+```
+
+打开：
+
+```text
+http://127.0.0.1:8000/
+```
+
+如果端口被占用：
+
+```bash
+python3 server.py --port 8001
+```
+
+默认只监听 `127.0.0.1`。不要把服务绑定到 `0.0.0.0` 或暴露到公网。
+
+## 五、后端实现
+
+### 5.1 请求头和 SSL
+
+B 站接口对请求头有要求。`server.py` 里统一设置了：
+
+- `User-Agent`：模拟浏览器。
+- `Referer: https://www.bilibili.com/`。
+- `Origin: https://www.bilibili.com`。
+- `Accept: application/json, text/plain, */*`。
+
+macOS 自带 Python 有时找不到系统 CA 证书，直接请求会报 `CERTIFICATE_VERIFY_FAILED`。代码里优先使用系统证书：
+
+```python
+def _build_ssl_context() -> ssl.SSLContext:
+    """优先使用系统 CA 证书，避免 macOS 自带 Python 缺少证书链。"""
+    for ca_file in ("/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem"):
+        if Path(ca_file).is_file():
+            return ssl.create_default_context(cafile=ca_file)
+    return ssl.create_default_context()
+
+SSL_CONTEXT = _build_ssl_context()
+```
+
+见 server.py 的 `_build_ssl_context()`。
+
+### 5.2 一次扫码会话：BiliSession
+
+每次生成二维码，都创建一个 `BiliSession`。它内部有一个 `CookieJar`，`generate` 和 `poll` 共用同一个 `opener`，这样 B 站下发的 `buvid3` 等风控 Cookie 不会丢。
+
+```python
+self._jar = http.cookiejar.CookieJar()
+self._opener = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=SSL_CONTEXT),
+    urllib.request.HTTPCookieProcessor(self._jar),
+)
+```
+
+`BiliSession` 还保存：
+
+- `key`：B 站返回的 `qrcode_key`。
+- `created_at`：会话创建时间，用于清理。
+- `last_poll_at`：上次轮询时间，限制轮询频率。
+- `status`：`waiting` / `scanned` / `confirmed` / `expired`。
+- `user`：登录成功后的用户信息。
+- `cookies`：登录成功后的 Cookie，只在服务端使用。
+
+见 `server.py` 的 `BiliSession.__init__()`。
+
+### 5.3 生成二维码
+
+```python
+def generate(self) -> dict[str, Any]:
+    data = self._get_json(f"{PASSPORT_URL}/x/passport-login/web/qrcode/generate")
+    if data.get("code") != 0:
+        raise RuntimeError(data.get("message") or "生成二维码失败")
+    payload = data.get("data") or {}
+    if not payload.get("qrcode_key") or not payload.get("url"):
+        raise RuntimeError("B 站没有返回有效的二维码数据")
+    self.key = payload["qrcode_key"]
+    return payload
+```
+
+对应的 B 站接口：
+
+```text
+GET https://passport.bilibili.com/x/passport-login/web/qrcode/generate
+```
+
+返回：
+
+```json
+{
+  "code": 0,
+  "data": {
+    "url": "https://account.bilibili.com/h5/account-h5/auth/scan-web?...&qrcode_key=...",
+    "qrcode_key": "..."
+  }
+}
+```
+
+注意：B 站只返回登录 URL，不返回二维码图片。二维码是前端用 `qrcode.min.js` 根据 URL 画出来的。
+
+### 5.4 轮询扫码状态
+
+前端每 1.5 秒请求本地 `/api/qrcode/poll`，本地服务再请求 B 站：
+
+```text
+GET https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=...
+```
+
+B 站返回的 `data.code` 含义：
+
+| B 站状态码 | 含义 | 页面状态 |
+| ---: | --- | --- |
+| `86101` | 未扫码 | 等待扫码 |
+| `86090` | 已扫码，等待手机确认 | 已扫码 |
+| `0` | 登录成功 | 登录中 → 登录成功 |
+| `86038` | 二维码已过期 | 二维码已过期 |
+
+核心映射：
+
+```python
+status_map = {
+    86101: "waiting",
+    86090: "scanned",
+    86038: "expired",
+    0: "confirmed",
+}
+status = status_map.get(inner_code, "unknown")
+
+if status == "confirmed":
+    cookies = self._merge_confirmed_cookies(payload.get("url") or "")
+    self.user = self._fetch_user(cookies)
+    self.status = "confirmed"
+    self.message = "登录成功"
+```
+
+`poll()` 里还做了两件事：
+
+- `last_poll_at` 限制最小轮询间隔为 1 秒，避免前端或网络重试打得太频繁。
+- `_lock` 保证同一个会话不会被并发轮询。
+
+见 `server.py` 的 `BiliSession.poll()`。
+
+### 5.5 提取 Cookie（关键步骤）
+
+登录成功时，Cookie 可能在两个地方：
+
+1. `Set-Cookie` 响应头，已经被 `CookieJar` 自动保存。
+2. `data.url` 的查询参数里，包含 `SESSDATA`、`bili_jct`、`DedeUserID`。
+
+代码先把 CookieJar 里的 Cookie 取出来，再用 URL 参数补缺失的项：
+
+```python
+cookies = self._jar_cookies()
+
+# data.url 里也可能带 Cookie。这里保留原始编码，避免 SESSDATA 里的 %2C 被解码。
+query = urllib.parse.urlparse(login_url).query
+for part in query.split("&"):
+    if "=" not in part:
+        continue
+    raw_name, raw_value = part.split("=", 1)
+    name = urllib.parse.unquote(raw_name)
+    if name in ("SESSDATA", "bili_jct", "DedeUserID") and name not in cookies:
+        cookies[name] = raw_value
+
+self.cookies = cookies
+return cookies
+```
+
+这里有一个容易踩的坑：`SESSDATA` 里常有 `%2C` 这样的编码。如果用 `parse_qs()` 解析，会把 `%2C` 解码成逗号；再用解码后的值发 Cookie，可能和 B 站期望的原始值不一致。所以代码保留查询参数里的原始值，只对参数名做解码。
+
+见 `server.py` 的 `_merge_confirmed_cookies()`。
+
+### 5.6 用 Cookie 获取用户信息
+
+拿到 Cookie 后，调用：
+
+```text
+GET https://api.bilibili.com/x/web-interface/nav
+```
+
+请求头里带上：
+
+```text
+Cookie: SESSDATA=...; bili_jct=...; DedeUserID=...
+```
+
+代码：
+
+```python
+data = self._get_json_with_cookies(
+    f"{API_URL}/x/web-interface/nav", cookies
+)
+payload = data.get("data") or {}
+if data.get("code") == 0 and payload.get("isLogin"):
+    level_info = payload.get("level_info") or {}
+    return {
+        "mid": payload.get("mid"),
+        "uname": payload.get("uname") or "B站用户",
+        "face": payload.get("face") or "",
+        "level": level_info.get("current_level"),
+        "vip": payload.get("vipStatus") == 1,
+    }
+```
+
+只向前端返回 `mid`、`uname`、`face`、`level`、`vip`，**不返回任何 Cookie**。如果 `nav` 请求失败，会返回一个兜底用户信息，不影响“登录成功”的事实。
+
+见 `server.py` 的 `_fetch_user()`。
+
+### 5.7 本地 HTTP 接口
+
+| 接口 | 作用 |
+| --- | --- |
+| `GET /api/qrcode` | 创建会话，调用 B 站 generate，返回 `qrcode_key` 和登录 URL |
+| `GET /api/qrcode/poll?key=...` | 轮询扫码状态，返回 `waiting`、`scanned`、`confirmed`、`expired` |
+| `GET /api/me?key=...` | 返回已登录用户信息 |
+
+会话保存在内存字典里，默认 10 分钟清理一次：
+
+```python
+_sessions: dict[str, "BiliSession"] = {}
+_sessions_lock = threading.Lock()
+```
+
+`purge_sessions()` 根据 `created_at` 清理过期会话。服务重启后，所有会话和 Cookie 都会消失。
+
+### 5.8 安全设计
+
+- Cookie 只保存在 Python 进程内存，不返回给浏览器。
+- 页面只拿到昵称、头像、UID、等级。
+- 服务默认监听 `127.0.0.1`，不要暴露到公网。
+- 不记录 Cookie 到日志。
+- 二维码来自 B 站官方接口，不要扫来路不明的二维码。
+- 关闭服务后 Cookie 清除，需要重新扫码。
+
+## 六、前端实现
+
+### 6.1 画二维码
+
+页面使用本地 `static/qrcode.min.js`，不依赖远程二维码服务：
+
+```js
+new QRCode(container, {
+  text: url,
+  width: 220,
+  height: 220,
+  colorDark: '#111827',
+  colorLight: '#ffffff',
+  correctLevel: QRCode.CorrectLevel.M
+});
+```
+
+见 `index.html` 的 `renderQR()`。
+
+### 6.2 生成二维码并开始轮询
+
+`createQR()` 调本地 `/api/qrcode`，拿到 URL 后画二维码，然后启动轮询：
+
+```js
+const response = await fetch('/api/qrcode', { cache: 'no-store' });
+const data = await response.json();
+if (!data.ok) throw new Error(data.error || '生成二维码失败');
+
+state.key = data.qrcode_key;
+renderQR(data.url);
+startPolling();
+```
+
+轮询：
+
+```js
+const response = await fetch(
+  '/api/qrcode/poll?key=' + encodeURIComponent(state.key),
+  { cache: 'no-store' }
+);
+const data = await response.json();
+if (!data.ok) throw new Error(data.error || '轮询失败');
+handlePoll(data);
+```
+
+`pollBusy` 防止上一次请求还没返回又发起下一次；`state.phase` 只允许在 `waiting` 和 `scanned` 阶段继续轮询。
+
+见 `index.html` 的 `createQR()`、`startPolling()`、`poll()`。
+
+### 6.3 状态机
+
+`handlePoll()` 把后端状态映射成页面状态：
+
+| 后端状态 | 页面显示 |
+| --- | --- |
+| `waiting` | 请使用哔哩哔哩 App 扫码 |
+| `scanned` | 已扫码，请在手机上确认 |
+| `confirmed` | 登录中... → 登录成功 |
+| `expired` | 二维码已过期 |
+
+核心逻辑：
+
+```js
+if (data.status === 'scanned') {
+  setOverlay('scanned', '已扫码', '请在手机上确认登录');
+  setStatus('已扫码，请在手机上确认');
+}
+
+if (data.status === 'confirmed') {
+  state.phase = 'confirming';
+  stopPolling();
+  setOverlay('confirming', '登录中...', '正在获取用户信息');
+  setStatus('登录中...');
+  window.setTimeout(() => showUser(data.user), 700);
+}
+```
+
+这里有一个细节：B 站接口没有单独的“登录中”状态。`confirmed` 表示 B 站已经确认登录成功，页面为了让用户看到过渡，会先显示 700 毫秒的「登录中...」，再显示「登录成功」。所以“扫码后变成登录中”是前端的状态设计，不是 B 站返回的独立状态码。
+
+见 `index.html` 的 `handlePoll()`。
+
+### 6.4 显示用户信息
+
+登录成功后：
+
+```js
+$('userName').textContent = name;
+$('userId').textContent = 'UID: ' + mid;
+$('userLevel').textContent = level != null ? 'Lv.' + level : 'Lv.-';
+```
+
+头像直接使用 B 站返回的 `face` URL；如果加载失败，退回显示默认字母头像。
+
+```js
+img.src = face.startsWith('//') ? 'https:' + face : face;
+```
+
+见 `index.html` 的 `showUser()`。
+
+## 七、联调与验证
+
+### 7.1 验证二维码生成
+
+启动服务后：
+
+```bash
+curl -s http://127.0.0.1:8000/api/qrcode | jq .
+```
+
+正常返回：
+
+```json
+{
+  "ok": true,
+  "qrcode_key": "...",
+  "url": "https://account.bilibili.com/h5/account-h5/auth/scan-web?...",
+  "expires_in": 180
+}
+```
+
+### 7.2 验证等待状态
+
+```bash
+curl -s "http://127.0.0.1:8000/api/qrcode/poll?key=你的qrcode_key" | jq .
+```
+
+未扫码时返回：
+
+```json
+{
+  "ok": true,
+  "status": "waiting",
+  "message": "未扫码",
+  "user": null
+}
+```
+
+### 7.3 页面验证
+
+1. 打开 `http://127.0.0.1:8000/`。
+2. 用哔哩哔哩 App 扫码。
+3. 页面应显示「已扫码，请在手机上确认」。
+4. 手机点确认后，页面显示「登录中...」，随后显示真实用户信息。
+5. 右侧日志会显示 `poll → 86101`、`poll → 86090`、`poll → 0` 等过程。
+
+### 7.4 常见问题
+
+**生成二维码返回 502 或超时**
+
+检查能否访问 `passport.bilibili.com`。如果公司网络有代理，需要配置代理。
+
+**扫码后一直等待**
+
+确认使用的是哔哩哔哩手机 App，并且扫码后要在手机上点确认。二维码约 3 分钟过期，过期后点「重新生成二维码」。
+
+**B 站返回 403 或风控页面**
+
+B 站接口不是公开 API，频繁请求可能触发风控。降低刷新频率，不要批量生成二维码。
+
+**头像不显示**
+
+B 站头像 CDN 可能有防盗链或网络问题。页面会退回显示默认字母头像，不影响登录流程。
+
+## 八、可以继续扩展
+
+这套代码是学习用的最小实现，生产环境还需要考虑：
+
+- Cookie 持久化：如果要跨重启保留登录，需要加密存储，不能明文写数据库。
+- 会话管理：给浏览器发自己的 session id，而不是直接暴露 `qrcode_key`。
+- 退出登录：清理服务端会话，并调用 B 站退出接口（如果需要）。
+- 多账号：按用户隔离 `BiliSession` 和 Cookie。
+- 限流：限制生成二维码和轮询的频率，避免风控。
+- HTTPS：如果服务不只在本机使用，必须上 HTTPS。
+- 审计与日志：记录登录事件，但不要记录 Cookie 值。
+- 接口变化：B 站接口可能调整，字段变化时要同步修改 `server.py`。
+
+## 九、文件索引
+
+- server.py：后端实现。
+  - `_build_ssl_context()`：系统 CA 证书。
+  - `BiliSession.generate()`：生成二维码。
+  - `BiliSession.poll()`：轮询状态。
+  - `BiliSession._merge_confirmed_cookies()`：提取登录 Cookie。
+  - `BiliSession._fetch_user()`：获取用户信息。
+  - `Handler`：本地 HTTP 接口。
+- index.html：前端页面。
+  - `renderQR()`：画二维码。
+  - `createQR()`：创建二维码。
+  - `poll()`：轮询后端。
+  - `handlePoll()`：状态机。
+  - `showUser()`：显示用户信息。
+- README.md：运行和安全说明。
+- [LangChain 练手项目：bilibili-rag 与 shopkeeper-agent](/study/ai-apps/langchain-bilibili-rag)：上一篇练手项目笔记。
+
+## 十、一句话总结
+
+纯 HTML 能画二维码、能做状态展示，但拿不到 B 站域下的登录 Cookie；Python 服务端负责跨域请求、轮询和保存 `SESSDATA`，前端只负责展示。扫码登录的关键不是二维码，而是 **qrcode_key 的轮询 + Cookie 的归属**。

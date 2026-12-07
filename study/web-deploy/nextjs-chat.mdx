@@ -1,0 +1,257 @@
+---
+title: "Next.js 入门：创建最小聊天窗口"
+description: "创建项目、页面代码、React 语法与模拟聊天"
+---
+
+记录日期：2026 年 10 月 20 日
+
+本文整理创建命令、完整页面代码及核心语法，供手动练习。示例支持输入、发送、展示消息和模拟回复，没有接入大模型；保存笔记不代表已完成项目实践。
+
+## 一、技术与目录
+
+| 技术 | 作用 |
+| --- | --- |
+| React | 构建界面组件、处理交互和状态更新 |
+| TypeScript | 为 JavaScript 增加类型检查 |
+| Next.js | 基于 React，提供路由、布局和服务端等能力 |
+| Tailwind CSS | 通过类名设置布局、颜色、间距等样式 |
+
+`.tsx` 表示包含 JSX 的 TypeScript 文件。JSX 用类似 HTML 的语法描述界面，例如 `<h1>你好，{name}</h1>`。
+
+本例采用 App Router，并使用可选的 `src/` 目录：
+
+```text
+chat-demo/
+├── public/                 # 静态资源
+├── src/app/
+│   ├── layout.tsx          # 根布局，包裹所有页面
+│   ├── page.tsx            # 首页，地址为 /
+│   └── globals.css         # 全局样式和 Tailwind 入口
+├── package.json            # 依赖和启动命令
+└── tsconfig.json           # TypeScript 配置
+```
+
+Next.js 负责启动应用，不需要手动编写 `main.tsx`。阅读页面时，先看 `layout.tsx` 和 `page.tsx`。新增 `src/app/chat/page.tsx` 就对应 `/chat` 页面。
+
+## 二、检查 Node.js
+
+在终端执行：
+
+```bash
+node -v
+npm -v
+```
+
+建议使用 Node.js 22 或 24 LTS。如果提示找不到命令，先安装 [Node.js](https://nodejs.org/)。
+
+## 三、创建项目
+
+先进入自己想存放代码的目录，再执行：
+
+```bash
+npx create-next-app@latest chat-demo --typescript --tailwind --eslint --app --src-dir --use-npm --import-alias "@/*"
+```
+
+如果提示是否安装 `create-next-app`，输入 `y`。其他新增选项保持默认即可。`@latest` 会使用运行命令时的最新版本，后续提示和生成文件可能变化。
+
+创建完成后进入项目：
+
+```bash
+cd chat-demo
+```
+
+保留脚手架生成的 `layout.tsx` 和 `globals.css`，本次只替换首页文件。
+
+## 四、编写聊天页面
+
+打开项目中的 `src/app/page.tsx`，将内容替换为：
+
+```tsx
+"use client";
+
+import { useState } from "react";
+import type { FormEvent } from "react";
+
+type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+};
+
+export default function Home() {
+  const [messages, setMessages] = useState<Message[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content: "你好，有什么可以帮助你？",
+    },
+  ]);
+  const [input, setInput] = useState("");
+
+  function handleSend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const text = input.trim();
+    if (!text) return;
+
+    const userMessage: Message = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: text,
+    };
+
+    const reply: Message = {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: `收到你的消息：“${text}”。这是模拟回复。`,
+    };
+
+    setMessages((previous) => [...previous, userMessage, reply]);
+    setInput("");
+  }
+
+  return (
+    <main className="flex h-dvh flex-col bg-white text-gray-900">
+      <header className="border-b border-gray-200 px-4 py-4">
+        <h1 className="mx-auto max-w-2xl text-lg font-semibold">
+          我的聊天助手
+        </h1>
+      </header>
+
+      <section
+        aria-label="聊天记录"
+        role="log"
+        aria-live="polite"
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6">
+          {messages.map((message) => (
+            <div
+              key={message.id}
+              className={`flex ${
+                message.role === "user"
+                  ? "justify-end"
+                  : "justify-start"
+              }`}
+            >
+              <div
+                className={`max-w-[85%] rounded-lg px-4 py-3 ${
+                  message.role === "user"
+                    ? "bg-green-700 text-white"
+                    : "bg-gray-100 text-gray-900"
+                }`}
+              >
+                <p className="mb-1 text-xs opacity-75">
+                  {message.role === "user" ? "你" : "助手"}
+                </p>
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                  {message.content}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <footer className="border-t border-gray-200 p-4">
+        <form
+          onSubmit={handleSend}
+          className="mx-auto flex max-w-2xl gap-3"
+        >
+          <input
+            aria-label="消息内容"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="输入消息..."
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-green-700"
+          />
+          <button
+            type="submit"
+            disabled={!input.trim()}
+            className="shrink-0 rounded-lg bg-green-700 px-5 py-3 text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            发送
+          </button>
+        </form>
+      </footer>
+    </main>
+  );
+}
+```
+
+## 五、启动与验证
+
+在 `chat-demo` 目录执行：
+
+```bash
+npm run dev
+```
+
+打开终端显示的地址，通常是 [http://localhost:3000](http://localhost:3000)。如果端口被占用，以终端提示的地址为准。
+
+手动检查：
+
+1. 页面显示欢迎消息、输入框和发送按钮。
+2. 输入消息，点击发送或按 Enter，出现用户消息和模拟回复。
+3. 发送后输入框清空；空白内容不能发送。
+4. 消息较多时，聊天区域可以手动滚动。
+
+保存代码后，开发服务器会自动更新页面。停止服务器，在终端按 `Control + C`。
+
+可在停止开发服务器后检查生产构建：
+
+```bash
+npm run build
+```
+
+构建成功后运行生产服务器：
+
+```bash
+npm run start
+```
+
+以上是练习检查步骤，本笔记未实际创建或运行项目。消息只存在浏览器当前组件的内存中，刷新后会重置；本例未实现消息持久化、自动滚动或流式回复。
+
+## 六、读懂核心语法
+
+| 写法 | 含义 |
+| --- | --- |
+| `"use client"` | 声明客户端组件入口，允许使用状态和事件 |
+| `type Message = {...}` | 定义消息的数据结构 |
+| `role: "user" \| "assistant"` | 限制角色为这两个字符串之一 |
+| `useState<Message[]>(...)` | 保存消息数组，更新后重新渲染界面 |
+| `useState("")` | 保存输入框内容 |
+| `event.preventDefault()` | 阻止表单默认提交导致页面刷新 |
+| `input.trim()` | 去除首尾空白，判断是否有有效内容 |
+| `crypto.randomUUID()` | 在浏览器事件中生成消息 ID |
+| `[...previous, userMessage, reply]` | 创建新数组，保留旧消息并追加新消息 |
+| `messages.map(...)` | 将消息数组转换成界面元素 |
+| `key={message.id}` | 帮助 React 识别列表中的各条消息 |
+| `value` 与 `onChange` | 将输入框内容与 React 状态同步 |
+| `onSubmit={handleSend}` | 提交表单时执行发送函数 |
+| `className="..."` | 通过 Tailwind 类名设置样式 |
+
+`setMessages` 使用函数形式，是为了基于最新状态追加消息。不要直接修改原数组，例如 `messages.push(...)`，因为这样不会通过状态更新机制可靠地触发界面更新。
+
+示例采用表单提交，因此点击按钮和在输入框按 Enter 都可以发送。事件属性传入的是函数，例如 `onSubmit={handleSend}`，不是立即调用的 `handleSend()`。
+
+常见样式：`flex` 启用弹性布局，`flex-col` 纵向排列，`flex-1` 占据剩余空间，`overflow-y-auto` 允许纵向滚动，`max-w-2xl` 限制内容宽度，`mx-auto` 水平居中。
+
+## 七、后续接入后端
+
+当前流程是：
+
+```text
+输入消息 → 保存用户消息 → 生成模拟回复 → 展示消息
+```
+
+接入 FastAPI 或 Java 后端时，改成：
+
+```text
+输入消息 → 保存用户消息 → fetch 请求后端
+                       → 接收回答 → 保存助手消息
+```
+
+届时需要将发送函数改为异步函数，增加加载状态、请求失败提示，并根据接口返回结构读取答案。直接访问其他域名的后端需要配置 CORS；请求 `/api/chat` 则需要实现 Next.js 路由接口，或配置代理。
+
+模型 API Key 应保存在服务端，不要放进客户端代码或 `NEXT_PUBLIC_` 环境变量。

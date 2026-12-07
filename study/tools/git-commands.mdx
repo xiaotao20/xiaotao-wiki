@@ -1,0 +1,128 @@
+---
+title: "Git 常用命令与本地仓库更新"
+description: "pull、fetch、分支与本地修改处理"
+---
+
+记录日期：2026 年 10 月 25 日。
+
+## 1. 本地更新仓库文件用哪个命令
+
+将远程仓库的最新提交更新到本地当前分支，使用 `git pull`。先在终端进入本地仓库目录：
+
+```bash
+cd /你的项目目录
+git status
+git pull
+```
+
+- `git status`：检查当前分支和本地修改状态。
+- `git pull`：获取远程更新，并整合到当前本地分支。
+
+当前分支已关联远程分支时，直接执行 `git pull` 即可。也可以明确指定远程仓库和分支：
+
+```bash
+git pull origin main
+```
+
+`origin` 是常见的远程仓库名称，`main` 是分支名，需要按实际仓库调整。执行前应确认当前所在分支，因为该命令会把远程 `main` 整合到当前分支，不会自动切换到 `main`。
+
+## 2. 常用命令速查
+
+| 命令 | 用途 |
+| --- | --- |
+| `git clone 仓库地址` | 首次下载仓库到本地 |
+| `git status` | 查看当前分支和文件修改状态 |
+| `git diff` | 查看尚未暂存的修改 |
+| `git diff --staged` | 查看已暂存、尚未提交的修改 |
+| `git add 文件名` | 将指定文件的修改加入暂存区 |
+| `git commit -m "修改说明"` | 将暂存区的修改提交到本地仓库 |
+| `git pull` | 获取远程更新并整合到当前分支 |
+| `git push` | 将本地提交上传到远程仓库 |
+| `git fetch` | 获取远程更新，暂不整合到当前本地分支 |
+| `git branch` | 查看本地分支 |
+| `git switch 分支名` | 切换到已有分支 |
+| `git switch -c 新分支名` | 创建并切换到新分支 |
+| `git log --oneline -10` | 查看最近 10 条提交记录 |
+| `git remote -v` | 查看远程仓库名称和地址 |
+
+## 3. 三个常见场景
+
+### 第一次下载项目
+
+```bash
+git clone 仓库地址
+cd 仓库目录
+```
+
+### 更新本地项目
+
+```bash
+git status
+git pull
+```
+
+### 提交并上传自己的修改
+
+```bash
+git status
+git diff
+git add 文件名
+git commit -m "说明本次修改内容"
+git push
+```
+
+`commit` 只提交到本地仓库，执行 `push` 后才会上传到远程。
+
+## 4. 本地已有修改时如何更新
+
+先执行 `git status`。如果存在未提交的修改，可以根据修改是否适合提交，选择以下方式。
+
+### 方式一：先提交，再拉取
+
+```bash
+git add 文件名
+git commit -m "说明本次修改内容"
+git pull
+```
+
+适用于已完成、适合保留为一次提交的修改。拉取时如果 Git 提示本地与远程分支已分叉，需要按项目约定选择合并或变基策略。
+
+### 方式二：临时保存，再拉取
+
+```bash
+git stash push -u -m "更新仓库前临时保存修改"
+git pull
+git stash pop
+```
+
+- `git stash push`：临时保存修改。
+- `-u`：同时保存未跟踪的新文件，不包含被 Git 忽略的文件。
+- `git stash pop`：将暂存的修改恢复到工作目录。
+
+拉取或恢复修改时可能出现冲突，需要人工检查并解决。如果 `git pull` 失败，先处理失败原因，再决定何时恢复暂存的修改。
+
+## 5. 常见提示
+
+### 提示不是 Git 仓库
+
+```text
+fatal: not a git repository (or any of the parent directories): .git
+```
+
+通常表示当前目录不是 Git 仓库，也不在某个仓库的子目录内。先进入实际项目仓库目录；如果项目尚未下载，使用 `git clone` 下载。
+
+### 提示当前分支没有关联远程分支
+
+可在确认当前分支和目标远程分支后，明确指定：
+
+```bash
+git pull origin main
+```
+
+## 6. 快速记忆
+
+- 第一次下载：`clone`。
+- 更新本地：`pull`。
+- 上传提交：`push`。
+- 检查状态：`status`。
+- 只获取远程更新、暂不整合：`fetch`。

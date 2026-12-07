@@ -104,6 +104,93 @@
             ]
           }
         ]
+      },
+      {
+        "tab": "学习笔记",
+        "groups": [
+          {
+            "group": "开始",
+            "pages": [
+              "study/overview"
+            ]
+          },
+          {
+            "group": "开发工具",
+            "pages": [
+              "study/tools/mac-switch-fullscreen",
+              "study/tools/codex-multi-agent",
+              "study/tools/mac-keys",
+              "study/tools/mac-commands",
+              "study/tools/git-commands"
+            ]
+          },
+          {
+            "group": "Python 与数据库",
+            "pages": [
+              "study/python-db/milvus-mac",
+              "study/python-db/python-versions",
+              "study/python-db/sqlalchemy-crud",
+              "study/python-db/postgres-docker"
+            ]
+          },
+          {
+            "group": "AI 应用开发",
+            "pages": [
+              "study/ai-apps/langchain-bilibili-rag",
+              "study/ai-apps/langgraph-basics",
+              "study/ai-apps/agent-tech-summary"
+            ]
+          },
+          {
+            "group": "Web 开发与部署",
+            "pages": [
+              "study/web-deploy/docker-log-rotation",
+              "study/web-deploy/fastapi-deploy",
+              "study/web-deploy/bilibili-qr-login",
+              "study/web-deploy/bilibili-rag-docker",
+              "study/web-deploy/nextjs-chat"
+            ]
+          },
+          {
+            "group": "JVM",
+            "pages": [
+              "study/jvm/jvm-memory-oom",
+              "study/jvm/oom-troubleshooting",
+              "study/jvm/jvm-interview",
+              "study/jvm/gc-log-analysis"
+            ]
+          },
+          {
+            "group": "CPU",
+            "pages": [
+              "study/cpu/cpu-spike",
+              "study/cpu/cpu-monitoring"
+            ]
+          },
+          {
+            "group": "知识卡片",
+            "pages": [
+              "study/knowledge-cards/ppt-to-html",
+              "study/knowledge-cards/playwright-export",
+              "study/knowledge-cards/knowledge-card-method"
+            ]
+          },
+          {
+            "group": "学习方法",
+            "pages": [
+              "study/growth/become-expert",
+              "study/growth/learn-with-ai",
+              "study/growth/confidence"
+            ]
+          },
+          {
+            "group": "求职与项目",
+            "pages": [
+              "study/career/interview-prep",
+              "study/career/tianshitong-project"
+            ]
+          }
+        ]
       }
     ]
   },

@@ -1,0 +1,350 @@
+---
+title: "JVM 面试资料：核心原理与线上排障"
+description: "面试原理、命令速查、故障练习、排障方案与追问"
+---
+
+记录日期：2026 年 10 月 26 日。适用范围：HotSpot，以 JDK 17 为主，兼顾 JDK 8。本文为学习资料；示例不是个人商业项目经历。
+
+## 1. 面试复习路线
+
+先会回答：对象放哪里 → 什么对象能回收 → 怎么回收 → 怎么看日志 → OOM 怎么定位。
+
+必会六项：运行时内存区域、GC 算法与回收器、GC 日志和调优、OOM 排障、JMM、类加载。面试回答采用“原理 + 例子 + 判断依据”，不要只背参数。
+
+## 2. JVM 运行时内存区域
+
+![JVM 运行时内存区域图](/images/study/jvm/runtime-memory-areas.png)
+
+| 区域 | 放什么 | 是否共享 | 常见问题 |
+|---|---|---|---|
+| 堆 | 对象、数组；现代 HotSpot 的字符串常量池也在堆 | 是 | Java heap space |
+| Java 虚拟机栈 | 方法栈帧：局部变量表、操作数栈、动态链接、返回信息 | 否 | StackOverflowError |
+| 方法区 | 类信息、方法信息、运行时常量池等；JDK 8+ HotSpot 主要用元空间实现 | 是 | Metaspace |
+| 程序计数器 | 当前线程执行字节码的位置 | 否 | JVM 规范未规定此区域的 OOM |
+| 本地方法栈 | 支持 native 方法调用 | 否 | 栈空间或资源不足 |
+
+```java
+void example() {
+    int age = 20;
+    User user = new User();
+    user.age = age;
+}
+```
+
+局部变量 `age` 和 `user` 引用在栈帧中；`User` 对象及其 `age` 字段在堆中。成员变量不因为是基本类型就放在栈上。JIT 可能消除分配，以上是逻辑模型。
+
+**面试回答：** 堆是线程共享的对象存储区域，栈是线程私有的方法调用区域；方法区是规范概念，元空间是 HotSpot 的实现。元空间、线程栈、直接内存和代码缓存也占进程内存，所以最大堆 `-Xmx` 不等于进程内存上限。
+
+### 对象大小：为什么 Object[33] 是 152B？
+
+常见 64 位 HotSpot、压缩对象/类型指针、8B 对齐时：
+
+```text
+Object[33]：数组头 16B + 33 个引用 × 4B = 148B → 对齐后 152B
+数组头：Mark Word 8B + 类型指针 4B + 数组长度 4B
+byte[1048576]：16B + 1048576 × 1B = 1048592B
+```
+
+`Object[]` 只保存引用，不包含目标数组的数据。33 是 ArrayList 容量，不一定是元素个数。上述尺寸随指针压缩、对象头和对齐配置变化，不能作为所有 JVM 的固定值。
+
+## 3. GC：哪些对象能回收？
+
+主流 JVM 使用可达性分析：从 GC Roots 沿引用访问对象，不可达对象成为回收候选。循环引用不影响这种判断。
+
+常见 Roots：活跃栈帧中的引用、静态字段相关引用、JNI 引用等。对象不可达不等于立即回收，也不能通过调用 System.gc() 保证立刻释放。
+
+| 引用  | 要点                          | 例子               |
+| --- | --------------------------- | ---------------- |
+| 强引用 | 可达时不会作为垃圾回收                 | List 保存对象        |
+| 软引用 | 内存压力下可能清理；不适合代替明确的缓存容量策略    | SoftReference    |
+| 弱引用 | GC 发现仅弱可达时清理                | WeakReference    |
+| 虚引用 | 配合引用队列跟踪回收相关通知，get() 为 null | PhantomReference |
+
+### 算法与收集器
+
+| 算法 | 做法 | 取舍 |
+|---|---|---|
+| 标记-清除 | 标记存活对象，清理垃圾 | 不搬迁，但有碎片 |
+| 复制 | 搬迁存活对象到目标空间 | 空间连续，但需备用空间和复制成本 |
+| 标记-整理 | 标记后整理存活对象 | 减少碎片，但移动有成本 |
+
+分代是组织策略：多数对象寿命短，因此新生代频繁回收。传统布局包含 Eden、两个 Survivor 和老年代；晋升由年龄、空间和收集器策略决定，不是一定经历 15 次回收。
+
+| 回收器 | 面试要点 |
+|---|---|
+| Serial | 单线程回收，暂停应用，结构简单 |
+| Parallel | 多线程并行回收，偏吞吐量 |
+| CMS | 老年代并发标记清除，低停顿方向；有碎片、浮动垃圾和并发失败问题；JDK 14 已移除 |
+| G1 | Region 布局、逻辑分代；Young GC 与 Mixed GC；按收益选择部分老年代 Region；停顿目标不是保证 |
+| ZGC | 大部分工作并发，低停顿方向；分代与默认行为需要说明 JDK 版本 |
+
+常见服务器环境 JDK 8 默认 Parallel、JDK 17 默认 G1，最终用运行参数确认。并行是多个 GC 线程一起工作；并发是 GC 与应用同时工作。并发收集器仍有 STW。
+
+### Young GC、Mixed GC、Full GC
+
+- Young GC：回收新生代；频繁发生不一定异常，要看分配速率、暂停和回收收益。
+- G1 Mixed GC：同时回收新生代和部分老年代 Region，不等于 Full GC。
+- Full GC：通常覆盖整个堆，具体行为依回收器；老年代回收不一定是 Full GC。
+
+Full GC 常见原因：老年代/晋升空间不足、显式 GC 请求、元空间压力；G1 可能因疏散失败等问题退化到兜底 Full GC。具体原因读日志，不能只靠猜测。
+
+## 4. JMM 与类加载：两个重要追问
+
+### Java 内存模型 JMM
+
+JMM 描述线程间共享变量的可见性、顺序约束等规则，和“堆栈分区”是不同概念。主内存/工作内存是抽象模型，不要直接等同于堆/栈或物理 CPU 缓存。
+
+```java
+class Worker {
+    private volatile boolean running = true;
+    void stop() { running = false; }
+    void work() { while (running) { /* 工作 */ } }
+}
+```
+
+`volatile` 写与后续读之间有 happens-before 关系，保证相关可见性和顺序约束；它不提供复合操作互斥，`volatile count` 的 `count++` 仍非原子操作，可用 AtomicInteger 或 synchronized。
+
+常见 happens-before：线程内程序次序、同一锁的解锁先于后续加锁、volatile 写先于后续读、start() 先于启动线程的动作、线程动作先于其他线程成功 join() 返回；关系具有传递性。
+
+**DCL 单例追问：** 双重检查中的实例字段需要 volatile，避免其他线程观察到未按预期完成初始化的实例；构造内部还要在锁内再次检查。
+
+### 类加载机制
+
+加载 → 链接（验证、准备、解析）→ 初始化。解析在实现中可能延后，并非所有阶段必须机械地连续完成。
+
+准备阶段通常设置静态字段默认值；初始化执行静态赋值和静态代码块。具有 ConstantValue 属性的常量字段有特殊规则。
+
+双亲委派通常先让父加载器尝试，父加载器无法加载后再由自己加载。类身份由“类名 + 定义它的 ClassLoader”共同决定，因此不同加载器加载的同名类可能不能互相转换。类加载器泄漏也可能导致元空间增长。
+
+## 5. 可运行的故障示例
+
+### 堆 OOM：对象一直被保留
+
+完整源码：InterviewOomDemo.java。核心代码：
+
+```java
+List<byte[]> retained = new ArrayList<>();
+while (true) {
+    retained.add(new byte[1024 * 1024]);
+    Thread.sleep(1000); // main 声明 throws InterruptedException
+}
+```
+
+从本项目根目录执行；JDK 11+ 支持单文件源码启动：
+
+```bash
+mkdir -p /tmp/jvm-interview
+java -Xms32m -Xmx32m -XX:+UseSerialGC \
+  -XX:+HeapDumpOnOutOfMemoryError \
+  -XX:HeapDumpPath=/tmp/jvm-interview \
+  '-Xlog:gc*,safepoint:file=/tmp/jvm-interview/gc.log:time,uptime,level,tags:filecount=5,filesize=10M' \
+  学习笔记/JVM/示例/InterviewOomDemo.java
+```
+
+默认每秒分配一次，便于 VisualVM 观察；末尾添加参数 `0` 可快速复现。预期 Java heap space，目录中生成 hprof 和日志。代码故意保留对象；不能据此认为所有 OOM 都是泄漏。
+
+JDK 8 先编译再运行，替换统一日志参数：
+
+```bash
+javac -d /tmp/jvm-interview 学习笔记/JVM/示例/InterviewOomDemo.java
+java -Xms32m -Xmx32m -XX:+UseSerialGC \
+  -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/jvm-interview \
+  -XX:+PrintGCDetails -XX:+PrintGCDateStamps \
+  -Xloggc:/tmp/jvm-interview/gc8.log \
+  -XX:+UseGCLogFileRotation -XX:NumberOfGCLogFiles=5 -XX:GCLogFileSize=10M \
+  -cp /tmp/jvm-interview InterviewOomDemo
+```
+
+### 栈溢出：递归没有终止条件
+
+源码：StackOverflowDemo.java。执行：
+
+```bash
+java -Xss256k 学习笔记/JVM/示例/StackOverflowDemo.java
+```
+
+预期输出 StackOverflowError 和递归深度，深度随环境变化。修复首先检查递归终止条件或改迭代；调整 -Xss 会影响每个线程的内存预算，不应掩盖无限递归。
+
+## 6. 参数与命令速查
+
+### 启动参数：需要启动时配置
+
+| 参数 | 作用与注意事项 |
+|---|---|
+| -Xms / -Xmx | 初始/最大堆；结合容器限制与堆外预算配置，不提供通用比例 |
+| -Xss | 单线程栈大小；过小可能栈溢出，过大增加线程内存压力 |
+| -XX:+UseG1GC | 选择 G1；示例选择 Serial 是为了容易观察 Full GC |
+| -XX:MaxGCPauseMillis=200 | G1 等收集器的停顿目标，不是最大暂停保证 |
+| -XX:MaxMetaspaceSize=256m | 限制元空间；数值仅语法示例，不是推荐值 |
+| -XX:MaxDirectMemorySize=256m | 限制相关 NIO 直接缓冲区内存，不覆盖全部原生分配 |
+| -XX:+HeapDumpOnOutOfMemoryError | 支持的 JVM OOM 场景自动留堆快照；不能保证所有 OOM 都生成 |
+| -XX:HeapDumpPath=/dumps | 转储位置，提前创建目录、检查权限和磁盘 |
+| -XX:NativeMemoryTracking=summary | 开启 NMT，用于 JVM 跟踪范围内的原生内存统计；有开销，通常需重启启用 |
+
+### 运行中命令：PID 换成目标进程号
+
+以下使用完整 JDK 工具，与目标进程使用相同用户、可访问的 PID 命名空间；优先使用匹配目标 JDK 的工具。精简镜像可能没有这些命令。
+
+| 命令                                      | 作用             | 成本/解释                             |
+| --------------------------------------- | -------------- | --------------------------------- |
+| jcmd -l                                 | 列出可发现的 Java 进程 | 找 PID，跨容器未必可见                     |
+| jcmd PID VM.version                     | 确认 JDK 版本      | 避免用错日志语法                          |
+| jcmd PID VM.flags                       | 查看 JVM 参数      | 确认堆大小、回收器                         |
+| jcmd PID VM.command_line                | 查看启动命令         | 可能含敏感参数，留存注意权限                    |
+| jcmd PID GC.heap_info                   | 查看堆概况          | 辅助判断当前使用情况                        |
+| jstat -gcutil PID 1000 10               | 每秒采样，共 10 次    | 查看 YGC/FGC 计数及耗时增量；不同版本/收集器解释有差异  |
+| jcmd PID Thread.print -l                | 导出线程栈和锁信息      | 线程积压、死锁、创建线程失败方向                  |
+| jcmd PID GC.class_histogram             | 按类统计对象数量和大小    | 可能触发 GC 和暂停，评估后执行                 |
+| jcmd PID GC.heap_dump /dumps/heap.hprof | 手动导出堆快照        | 默认可能请求 Full GC，存在暂停与磁盘 I/O；使用新文件名 |
+| jcmd PID VM.native_memory summary       | 查看 NMT 分类      | 需事先启用 NMT，不代表所有第三方 native 分配      |
+| jcmd PID help GC.heap_dump              | 查看当前 JDK 的命令选项 | 选项以实际版本为准                         |
+
+FGC 是累计计数，不能用一个大数字直接判定频繁，应计算时间段内增量。不要把 jstat 某列的百分比当作整个进程内存占比。
+
+Linux 现场常用命令（macOS 不支持 /proc 和 top -p）：
+
+```bash
+ps -p PID -o pid,rss,vsz,nlwp,args
+top -p PID
+cat /proc/PID/status
+df -h /dumps
+rg -n 'OutOfMemoryError|Java heap space|Metaspace|Direct buffer memory|unable to create native thread' /logs/app.log
+```
+
+依次用于：查看进程 RSS/虚拟内存/线程数、观察 CPU、查看进程状态、检查转储磁盘、查 OOM 类型。RSS 不等于堆；VSZ 大不代表实际占用同样多。没有 rg 可用 grep -nE；滚动和压缩日志也要检查。
+
+## 7. GC 日志：怎样判断有没有问题？
+
+JDK 17 生产日志配置语法：
+
+```text
+-Xlog:gc*,safepoint:file=/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
+```
+
+记录 GC 和安全点，附时间、运行时长、级别与标签；启用轮转。提前创建目录并确认可写。应用暂停不一定都是 GC，也可能是其他安全点操作。
+
+示意日志：`Pause Full (...) 3800M->3650M(4096M) 2100ms`。
+
+含义：回收前 3800M，回收后 3650M，当前堆容量 4096M，暂停 2.1 秒。看真实日志中的原因，不要把示意省略号当作触发原因。
+
+重点看四件事：触发原因、单位时间暂停总量、单次暂停与接口延迟、同类回收后的存活量。单次清理很少不是泄漏证明。
+
+| 观察 | 可能原因 | 下一步 |
+|---|---|---|
+| 相近负载下回收后占用持续升高 | 无用对象被保留，或业务存活量增长 | dump + 引用链 + 业务判断 |
+| 回收后占用稳定但接近容量 | 合理存活量大、堆预算不足 | 核对数据量与容量 |
+| 占用回落明显，但很快再次填满 | 分配速率高、大对象、吞吐压力 | 查批量查询、请求大小、分配热点 |
+| G1 出现疏散失败等原因 | 目标空间不足、存活量/分配压力过大 | 查 Region、Humongous 对象和并发周期 |
+
+G1 中超过 Region 大小一半的对象按 Humongous 对象处理；不应为处理这一现象直接套固定参数。
+
+## 8. 线上 OOM、频繁 Full GC：完整操作方案
+
+### 第一步：止损，同时尽量保留现场
+
+**作用：** 先恢复可用性，避免请求继续积压。
+
+**操作：** 查看错误率、P99、可用实例、流量及最近发布；限流、摘除异常实例、扩容或回滚。若能在其他实例承接请求的情况下留证，先留证再重启；紧急恢复优先，不能为 dump 拖垮服务。
+
+### 第二步：确认异常属于哪个内存区域
+
+**作用：** 防止把所有内存问题都当成堆太小。
+
+**操作：** 查应用日志原文，并用 VM.version、VM.flags 核对版本和回收器；检查 Linux RSS 和容器限制。
+
+| 异常 | 排查方向 |
+|---|---|
+| Java heap space | 堆存活对象、泄漏、大对象 |
+| GC overhead limit exceeded | GC 成本高、回收收益低；机制依收集器 |
+| Metaspace | 类加载数、动态生成类、ClassLoader 引用 |
+| Direct buffer memory | NIO/框架缓冲区、直接内存限制及释放 |
+| unable to create native thread | 线程数、栈预算、系统线程/PID 限制 |
+| OOMKilled | 容器总内存超限；不一定有 Java OOM 或 dump |
+
+Kubernetes 操作示例：`kubectl describe pod POD -n NAMESPACE` 查看终止原因、退出信息与限制；`kubectl logs POD -n NAMESPACE --previous` 看上次容器日志，多容器时指定 `-c CONTAINER`。这些需要集群访问权限。
+
+### 第三步：确认 Full GC 原因和趋势
+
+**作用：** 区分长期保留、容量不足和短时分配压力。
+
+**操作：** 保存故障时间段 GC 日志，用 `jstat -gcutil PID 1000 10` 补采样；关联流量和发布时间。记录“回收频率、耗时、回收前后大小、触发原因”。工具采集不到时以已有监控和日志为准。
+
+### 第四步：采集能解释根因的证据
+
+**作用：** 找到具体对象和持有者，而不是盲调参数。
+
+**操作：** 优先使用已生成的 OOM dump；无 dump 且实例仍存活时，先确认磁盘与实例可承受暂停，再采集：
+
+```bash
+df -h /dumps
+jcmd PID GC.heap_dump /dumps/heap-incident.hprof
+jcmd PID Thread.print -l > /dumps/threads.txt
+```
+
+默认 dump 可能请求 Full GC，会改变现场；部分版本可用 -all 包含不可达对象并避免该请求，先读 help，但仍有暂停与 I/O。dump 含业务数据，应控制访问。若进程已被杀死，无法再现场 dump，需依靠之前日志/监控并改善下次留证。
+
+线程/元空间/直接内存问题分别结合线程栈、类加载统计、NMT 和框架指标；heap dump 可能帮助找包装对象，但不能完整展示所有堆外字节。
+
+### 第五步：用 IDEA 或 MAT 沿引用链定位
+
+**作用：** 区分“谁占空间”和“谁让对象活着”。
+
+1. 打开 hprof，Histogram 按 Shallow 找主要类型；例如 byte[] 占用很高。
+2. IDEA Biggest Objects / MAT Dominator Tree 按 Retained 找关键持有对象。
+3. 展开集合的内部数组、元素；确认对象类型、数量和内容是否符合业务预期。
+4. 查看 GC Roots / Path To GC Roots，定位局部引用、静态字段、线程、ClassLoader 等持有者。
+5. 对照源码与对象生命周期；必要时比较相近负载的多个快照。Leak Suspects 是线索，不是定论。
+
+```text
+main 栈帧（GC Root）
+       ↓ retained
+   ArrayList（自身 24B，保留约 28MB）
+       ↓ elementData
+   Object[33]（自身 152B）
+       ↓ 元素引用
+   多个 byte[1048576]（各自约 1MiB）
+```
+
+Shallow 是对象自身大小；Retained 是该对象被回收后可连带释放的大小，不是简单加上所有可达对象。共享引用会影响结果，父子对象的 Retained 不能累加。
+
+### 第六步：根据根因修复
+
+**作用：** 消除持续增长源头；扩大堆只对容量问题有效。
+
+| 根因 | 如何修复 |
+|---|---|
+| 无界静态缓存 | 使用有最大容量、过期和淘汰策略的缓存；考虑条目大小与并发行为 |
+| 队列积压 | 有界队列、限流/背压、处理消费瓶颈和拒绝策略 |
+| 全量查询/大响应 | 分页、分批、流式处理，限制输入大小；避免把全部结果再次汇总进 List |
+| ThreadLocal 保留 | 在线程池任务 finally 中 remove()，核查业务生命周期 |
+| 合理存活量超过容量 | 优化对象结构或增加预算，保留堆外与系统余量 |
+| 类加载器泄漏 | 清理旧加载器关联的线程、缓存等引用；减少不必要的动态类生成 |
+| 直接内存/线程问题 | 按框架契约释放资源、限制线程/缓冲区，结合原生内存和系统限制验证 |
+
+示例修复思路：如果数组只用于当前批次，处理完成后不再保留；如果确实需要缓存，则明确最大容量及淘汰。不要只 catch OOM 后继续工作，也不要通过定时 System.gc() 修复引用泄漏。
+
+### 第七步：验证与防复发
+
+**作用：** 确认根因消失，且没有把问题转移到延迟、磁盘或堆外。
+
+**操作：** 用相近 QPS、数据量和足够运行时长压测，再灰度发布。比较回收后占用是否稳定、GC 暂停/时间占比、P99、吞吐量、RSS、线程数和队列深度。配置持续告警、日志轮转、dump 目录容量及处理流程。
+
+## 9. 面试可以怎样回答？
+
+**线上内存问题，60 秒回答：**
+
+> 我先看错误率和延迟，限流、切流或回滚恢复服务，并尽量保存日志和快照。然后确认是堆 OOM、元空间、直接内存还是容器 OOMKilled，核对 JDK、回收器和限制。针对堆问题，我看 GC 原因、暂停和回收后占用趋势；用 dump 的对象统计、Retained 和 GC Roots 找持有者，对照代码区分泄漏、容量不足或分配压力。修复缓存、队列或批量处理等根因后，用相近负载验证内存、GC 和接口指标，并补充监控。不会只靠增加堆或重启解决。
+
+**高频追问自测：**
+
+| 问题 | 回答关键词 |
+|---|---|
+| Full GC 后内存不降，一定泄漏吗？ | 不一定，可能都是合理存活对象；查生命周期和趋势 |
+| 内存泄漏和内存溢出区别？ | 泄漏是无用对象被保留；溢出是分配失败；泄漏可导致溢出，但不是唯一原因 |
+| 堆还有空间，为什么 OOM？ | 元空间、直接内存、线程、容器限制；也可能请求尺寸或可用连续空间问题 |
+| 对象为何 GC 不掉？ | 从 GC Roots 可达；顺着引用链定位持有者 |
+| G1 如何降低暂停？ | Region、并发标记、选择回收集合；目标不是承诺 |
+| dump 能证明泄漏吗？ | 显示持有关系，是否无用需业务判断；单快照不证明增长 |
+| 如何选回收器和调参？ | 先定义延迟/吞吐/内存目标，基线测量，按证据改动并验证 |
+
+相关资料：[堆分析练习](/study/jvm/jvm-memory-oom)、[更详细的排障手册](/study/jvm/oom-troubleshooting)。

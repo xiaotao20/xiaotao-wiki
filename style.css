@@ -163,3 +163,71 @@ body, #content {
 .dark [data-callout-type="danger"] [data-component-part="callout-icon"] svg {
   color: #fca5a5 !important;
 }
+/* ---------- 流星雨背景特效 ---------- */
+:root {
+  --meteor-color: rgba(22, 31, 52, 0.45);
+  --meteor-glow: rgba(22, 31, 52, 0.18);
+}
+
+.dark {
+  --meteor-color: rgba(127, 200, 255, 0.7);
+  --meteor-glow: rgba(127, 200, 255, 0.3);
+}
+
+#meteor-shower {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.dark body {
+  background-color: #030710;
+}
+
+/* 深色模式：夜空背景图铺在流星层上（位于内容下方） */
+.dark #meteor-shower {
+  background-image:
+    linear-gradient(rgba(3, 7, 16, 0.35), rgba(3, 7, 16, 0.6)),
+    url('/images/星空.jpeg');
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
+
+/* 让主题的整页纯色背景层透明，露出夜空图 */
+.dark div.z-0.absolute.inset-0.bg-background-light {
+  background-color: transparent;
+}
+
+#meteor-shower .meteor {
+  position: absolute;
+  width: 2px;
+  height: var(--meteor-length, 120px);
+  border-radius: 999px;
+  background: linear-gradient(to bottom, transparent 0%, var(--meteor-color) 100%);
+  filter: drop-shadow(0 0 4px var(--meteor-glow));
+  opacity: 0;
+  animation-name: meteor-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes meteor-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(-45deg);
+  }
+  8% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(70vw, 70vw, 0) rotate(-45deg);
+  }
+}

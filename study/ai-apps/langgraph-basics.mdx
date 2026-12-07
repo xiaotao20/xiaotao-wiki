@@ -1,0 +1,430 @@
+---
+title: "LangGraph 的基本使用"
+description: "节点、边、状态、记忆、中断与恢复"
+---
+
+## LangChain实现
+
+```python
+agent.stream(question, config=config, stream_modes="updates" )
+```
+
+当执行中间件出现中断时，如：HumanInLoopMiddleWare()，通过遍历 stream的返回值会获取到如下报文：
+
+```json
+{
+    '__interrupt__': (
+        Interrupt(
+            value={
+                'action_requests': [
+                    {
+                        'name': 'write_file',
+                        'args': {
+                            'path': 'notes.txt',
+                            'content': 'Hello LangGraph'
+                        },
+                        'description': "Tool execution requires 
+approval\n\nTool: write_file\nArgs: {'path': 'notes.txt', 'content': 'Hello 
+LangGraph'}"
+                    }
+                ],
+                'review_configs': [
+                    {
+                        'action_name': 'write_file',
+                        'allowed_decisions': [
+                            'approve',
+                            'edit',
+                            'reject',
+                            'respond'
+                        ]
+                    }
+                ]
+            },
+            id='7bf3b39107a05e50e18293fbca8685a1',
+            response_schema=None
+        ),
+    )
+}
+```
+
+可以通过`if "__interrupt__" in 遍历的变量`来判断是否出现了中断，当出现中断时，需要用户授权，然后再重新构造 Command 重新执行，恢复执行。
+
+比如：用户同意授权
+
+```python
+command = Command(resume={"decisions": [{"type": "approve"}]})
+agent.stream(command, config=config, stream_mode="updates")
+```
+
+同意执行之后，会继续执行工具调用，把结果传给大模型，由大模型再判断是否需要再调用下一个工具。
+
+同意之后，stream流中还会输出 人在环 中间件的 after_model 信息，因为after_model是一个节点，重试的时候也是从这里开始的。
+
+## LangGraph实现中断
+
+LangGraph 定义好节点，然后再节点里手动执行中断，返回中断信息和方法。
+
+节点根据大模型返回的工具调用，手动中断。
+
+```json
+{
+    'agent': {
+        'messages': [
+            AIMessage(
+                content='',
+                additional_kwargs={'refusal': None},
+                response_metadata={
+                    'token_usage': {
+                        'completion_tokens': 25,
+                        'prompt_tokens': 91,
+                        'total_tokens': 116,
+                        'completion_tokens_details': None,
+                        'prompt_tokens_details': None
+                    },
+                    'model_provider': 'openai',
+                    'model_name': 'gpt-5.6-luna',
+                    'system_fingerprint': None,
+                    'id': 
+'resp_0066d6588121e7f7016adb62a023c881978305510658b70cc0',
+                    'finish_reason': 'tool_calls',
+                    'logprobs': None
+                },
+                id='lc_run--01a168f9-3c70-72c6-8978-7128e30ab584-0',
+                tool_calls=[
+                    {
+                        'name': 'write_file',
+                        'args': {
+                            'path': 'notes.txt',
+                            'content': 'Hello LangGraph'
+                        },
+                        'id': 'call_W54uVkSCtsv6lsXNqJIkZyub',
+                        'type': 'tool_call'
+                    }
+                ],
+                invalid_tool_calls=[],
+                usage_metadata={
+                    'input_tokens': 91,
+                    'output_tokens': 25,
+                    'total_tokens': 116,
+                    'input_token_details': {},
+                    'output_token_details': {}
+                }
+            )
+        ]
+    }
+}
+```
+
+进入 tool_node节点时，手动发送中断
+
+```python
+def tool_node(state: State):  
+    calls = state["messages"][-1].tool_calls  
+  
+    # 关键：interrupt 暂停整张图，把待执行的工具调用交给外部审批  
+    decisions = interrupt({  
+        "note": "以下工具调用需要人工授权，按顺序回复 yes / no",  
+        "tool_calls": [  
+            {"name": c["name"], "args": c["args"], "id": c["id"]} for c in calls  
+        ],  
+    })  
+  
+    results = []  
+    for call, decision in zip(calls, decisions):  
+        if decision == "yes":  
+            try:  
+                content = TOOL_MAP[call["name"]].invoke(call["args"])  
+            except Exception as e:  
+                content = f"执行失败：{e}"  
+        else:  
+            content = "用户拒绝执行该工具"  
+        results.append(ToolMessage(  
+            content=str(content),  
+            tool_call_id=call["id"],  
+            name=call["name"],  
+        ))  
+    return {"messages": results}
+```
+
+通过 graph.stream 返回的消息可以获取到下面，然后判断：
+
+```python
+def run(user_message: str):  
+    """跑一轮对话：遇到 interrupt 逐个询问，再把 decisions 作为恢复值传回去"""  
+    payload = {"messages": [("user", user_message)]}  
+    while True:  
+        pending = None  
+        for evt in graph.stream(payload, config=cfg, stream_mode="updates"):  
+            rprint(evt)  
+            if "__interrupt__" in evt:  
+                pending = evt["__interrupt__"]  
+                continue  
+            print_event(evt)  
+  
+        if pending is None:  
+            return  
+  
+        decisions = []  
+        for req in pending[0].value["tool_calls"]:  
+            print(f"\n⚠️ 待授权工具：{req['name']}")  
+            print(f"   参数：{req['args']}")  
+            decisions.append("yes" if input("   允许执行吗？ yes/no：").strip().lower() == "yes" else "no")  
+  
+        # 恢复值就是 interrupt() 的返回值  
+        payload = Command(resume=decisions)
+```
+
+```json
+{
+    '__interrupt__': (
+        Interrupt(
+            value={
+                'note': '以下工具调用需要人工授权，按顺序回复 yes / no',
+                'tool_calls': [
+                    {
+                        'name': 'write_file',
+                        'args': {
+                            'path': 'notes.txt',
+                            'content': 'Hello LangGraph'
+                        },
+                        'id': 'call_W54uVkSCtsv6lsXNqJIkZyub'
+                    }
+                ]
+            },
+            id='8ccb3e59db499bef21b18d47b460ab42',
+            response_schema=None
+        ),
+    )
+}
+```
+
+通过用户输入`yes`，封装到`payload = Command(resume=decisions)`，然后再次执行stream，重新执行节点，然后用户的授权传入，手动调用invoke工具方法。
+
+# 2、LangGraph构建边、节点
+
+```python
+builder = StateGraph(State)  
+builder.add_node("agent", agent_node)  
+builder.add_node("tools", tool_node)  
+builder.add_edge(START, "agent")  
+builder.add_conditional_edges("agent", route, {"tools": "tools", END: END})  
+builder.add_edge("tools", "agent")
+```
+
+# 3、LangGraph 添加记忆
+
+```python
+graph = builder.compile(checkpointer=InMemorySaver())
+```
+
+# 4、带条件的边
+
+带条件的边需要传入判断方法，判断方法返回一个下一个节点的名称，例如：
+
+```python
+builder.add_edge("retrieve", "judge_enough")  
+  
+# 分支路由：判断结果决定下一步去哪  
+def route_judge(state: State):  
+    # 直接读取 judge_enough 节点写入 state 的结果，避免重复调用 LLM  
+    if "充足" in state["judge_result"]:  
+        return "generate_answer"  
+    else:  
+        # 资料不够，回到retrieve节点，自动循环！  
+        return "retrieve"  
+  
+builder.add_conditional_edges("judge_enough", route_judge)  
+builder.add_edge("generate_answer", END)
+```
+
+# 5、LangGraph引入记忆
+
+```python
+# interrupt 必须有 checkpointer 才能保存断点和恢复执行  
+graph = builder.compile(checkpointer=InMemorySaver())
+```
+
+# 6、State
+
+负责传递各个节点的数据，每个节点都能拿到这个对象，然后往里面设置值
+
+```python
+# 状态新增：最大循环次数、当前检索轮次  
+class State(TypedDict):  
+    question: str  
+    docs: List[Document]  
+    answer: str  
+    loop_count: int  
+    judge_result: str
+```
+
+# 7、Command
+
+参数：
+- goto：跳转到哪个节点
+- update：更新 State 的值，一般和goto一起用
+- resume：传入用户的输入，下次中断时，获取到的就是这个值 decisions(数组)
+
+举例1：把用户的输入包装成消息，然后重新调用大模型
+
+```python
+decisions = []  
+for req in pending[0].value["tool_calls"]:  
+    print(f"\n⚠️ 待授权工具：{req['name']}")  
+    print(f"   参数：{req['args']}")  
+    decisions.append("yes" if input("   允许执行吗？ yes/no：").strip().lower() == "yes" else "no")  
+  
+# 恢复值就是 interrupt() 的返回值  
+payload = Command(resume=decisions)
+```
+
+举例 2：用于节点的跳转
+
+```python
+def judge_node(state: State):  
+    res = judge_enough(state)  
+    max_loop = 3  
+    # 资料充足 → 生成答案（update 把判断结果写回 state）  
+    if "充足" in res["judge_result"]:  
+        return Command(goto="generate_answer", update=res)  
+    # 达到最大轮次，直接生成答案，不再检索  
+    if state["loop_count"] >= max_loop:  
+        return Command(goto="generate_answer", update=res)  
+    # === 关键：触发人工中断，断点在这里 ===  
+    human_choice = interrupt(  
+        f"⚠️ LLM判断资料【不足】，当前检索轮次:{state['loop_count']}，是否继续检索？\n回复：yes / no"  
+    )  
+    if human_choice == "yes":  
+        return Command(goto="retrieve", update=res)  
+    else:  
+        return Command(goto="generate_answer", update=res)
+```
+
+# 7、完整例子
+
+```python
+"""  
+中断续跑 agent  
+"""  
+import os  
+from pathlib import Path  
+  
+from dotenv import load_dotenv  
+from langchain_openai import ChatOpenAI  
+from langchain_core.prompts import ChatPromptTemplate  
+from langchain_core.documents import Document  
+from langgraph.graph import StateGraph, START, END  
+from langgraph.checkpoint.memory import InMemorySaver  
+from langgraph.types import Command, interrupt  
+from typing import TypedDict, List  
+  
+# 从项目根目录的 .env 加载配置  
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")  
+  
+# 状态新增：最大循环次数、当前检索轮次  
+class State(TypedDict):  
+    question: str  
+    docs: List[Document]  
+    answer: str  
+    loop_count: int  
+    judge_result: str  
+  
+# 模拟检索器  
+def mock_retriever(question: str):  
+    if "LangGraph" in question:  
+        return [Document(page_content="LangGraph是LangChain生态的Agent工作流框架，支持循环、分支、状态持久化，用来构建智能体。")]  
+    return []  
+  
+llm = ChatOpenAI(  
+    model=os.getenv("OPENAI_MODEL", "gpt-5.6-luna"),  
+    api_key=os.getenv("OPENAI_API_KEY"),  
+    base_url=os.getenv("OPENAI_BASE_URL"),  
+)  
+  
+def retrieve(state: State):  
+    new_docs = mock_retriever(state["question"])  
+    return {  
+        "docs": state["docs"] + new_docs,  
+        "loop_count": state["loop_count"] + 1  
+    }  
+  
+def judge_enough(state: State):  
+    prompt = ChatPromptTemplate.from_template("""  
+已知检索文档：{docs}  
+用户问题：{question}  
+判断现有文档能不能回答问题。只输出二选一：【充足】或者【不足】  
+""")  
+    resp = llm.invoke(prompt.format(  
+        docs=[d.page_content for d in state["docs"]],  
+        question=state["question"]  
+    ))  
+    return {"judge_result": resp.content.strip()}  
+  
+def generate_answer(state: State):  
+    prompt = ChatPromptTemplate.from_template("""  
+参考文档：{docs}  
+回答用户问题：{question}  
+""")  
+    resp = llm.invoke(prompt.format(  
+        docs=[d.page_content for d in state["docs"]],  
+        question=state["question"]  
+    ))  
+    return {"answer": resp.content}  
+  
+def judge_node(state: State):  
+    res = judge_enough(state)  
+    max_loop = 3  
+    # 资料充足 → 生成答案（update 把判断结果写回 state）  
+    if "充足" in res["judge_result"]:  
+        return Command(goto="generate_answer", update=res)  
+    # 达到最大轮次，直接生成答案，不再检索  
+    if state["loop_count"] >= max_loop:  
+        return Command(goto="generate_answer", update=res)  
+    # === 关键：触发人工中断，断点在这里 ===  
+    human_choice = interrupt(  
+        f"⚠️ LLM判断资料【不足】，当前检索轮次:{state['loop_count']}，是否继续检索？\n回复：yes / no"  
+    )  
+    if human_choice == "yes":  
+        return Command(goto="retrieve", update=res)  
+    else:  
+        return Command(goto="generate_answer", update=res)  
+  
+  
+# 构建图  
+builder = StateGraph(State)  
+builder.add_node("retrieve", retrieve)  
+builder.add_node("judge_node", judge_node)  
+builder.add_node("generate_answer", generate_answer)  
+  
+builder.add_edge(START, "retrieve")  
+builder.add_edge("retrieve", "judge_node")  
+builder.add_edge("generate_answer", END)  
+  
+# interrupt 必须有 checkpointer 才能保存断点和恢复执行  
+graph = builder.compile(checkpointer=InMemorySaver())  
+  
+if __name__ == "__main__":  
+    # config用来标记这个会话id，断点续跑靠thread_id  
+    config = {"configurable": {"thread_id": "demo_001"}}  
+  
+    # 第一次启动  
+    for event in graph.stream({  
+        # 这个问题 mock_retriever 检索不到，才会触发【不足】→ 中断  
+        "question": "Python 怎么读取文件？",  
+        "docs": [],  
+        "answer": "",  
+        "loop_count": 0,  
+        "judge_result": ""  
+    }, config=config):  
+        print(event)  
+  
+    # ========= 程序暂停在这里！等待人工输入 =========  
+    # 当触发interrupt后，代码卡住，你可以在这里做外部操作，状态全部保存在thread里    # 输入yes，继续往下跑（断点续跑）    user_input = input("请输入你的选择 yes/no：")  
+    # 续跑，传入用户输入  
+    for event in graph.stream(Command(resume=user_input), config=config):  
+        print(event)  
+  
+    # 查看当前完整状态  
+    snapshot = graph.get_state(config)  
+    print("\n当前完整状态快照：", snapshot.values)
+```

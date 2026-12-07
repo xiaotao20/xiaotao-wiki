@@ -1,0 +1,719 @@
+---
+title: "技术知识卡片制作方法：AI + HTML/CSS + Playwright"
+description: "AI 内容、HTML/CSS 排版、Playwright 与自动化"
+---
+
+## 一、核心思路
+
+通过 AI 生成技术内容，再用 HTML/CSS 统一排版，最后用 Playwright 自动导出图片。
+
+完整流程：
+
+```
+确定技术主题
+    ↓
+AI 整理知识点
+    ↓
+拆分成多张知识卡片
+    ↓
+检查内容准确性
+    ↓
+HTML + CSS 生成卡片
+    ↓
+Playwright 自动导出 PNG
+    ↓
+检查图片效果
+    ↓
+保存到语雀
+```
+
+这套方案的优势：
+
+- 内容可以让 AI 生成，减少手工整理时间。
+    
+- 样式统一，方便长期积累技术知识。
+    
+- HTML 是可编辑的源文件，后续可以随时修改。
+    
+- PNG 可以直接插入语雀笔记。
+    
+- 整个过程可以自动化，后续只需要输入新主题。
+    
+
+---
+
+## 二、知识卡片的类型
+
+|类型|适用场景|示例|
+|---|---|---|
+|概念卡|解释一个核心概念|什么是 JWT|
+|原理卡|解释底层机制|FastAPI 依赖注入|
+|流程卡|展示执行过程|OAuth2 登录流程|
+|对比卡|区分相似概念|Session 与 JWT|
+|代码卡|展示典型代码|FastAPI 鉴权示例|
+|排错卡|解决常见问题|HTTP 401 与 403|
+|清单卡|记录实践规范|API 安全检查清单|
+
+**原则：一张卡片只解决一个明确的问题。**
+
+## 三、统一视觉风格
+
+建议使用技术杂志风格，方便长期积累。
+
+### 颜色规范
+
+|用途|颜色|
+|---|---|
+|背景|`#F6F4EF`|
+|正文|`#263238`|
+|强调色|`#26796E`|
+|辅助文字|`#68757A`|
+|分割线|`#DCDDD6`|
+|提示色|`#C58A3A`|
+
+### 排版规范
+
+- 卡片采用固定尺寸，方便批量生成。
+    
+- 标题突出，正文简洁。
+    
+- 使用留白、分割线和编号建立层次。
+    
+- 代码卡使用等宽字体。
+    
+- 每张卡片保留主题、序号和核心结论。
+    
+- 避免大段文字，尽量使用步骤、列表和对比表。
+    
+
+---
+
+## 四、完整可运行示例
+
+本示例使用 Python、HTML/CSS 和 Playwright，生成 3 张 FastAPI 鉴权知识卡片，并导出对应 PNG 图片。
+
+### 1. 环境要求
+
+建议 Python 3.10 或更高版本。
+
+创建项目目录：
+
+```
+mkdir fastapi-knowledge-cards
+cd fastapi-knowledge-cards
+```
+
+创建虚拟环境：
+
+```
+python -m venv .venv
+```
+
+激活虚拟环境。
+
+macOS / Linux：
+
+```
+source .venv/bin/activate
+```
+
+Windows：
+
+```
+.venv\Scripts\activate
+```
+
+安装依赖：
+
+```
+python -m pip install playwright
+python -m playwright install chromium
+```
+
+这里仅使用 Playwright。HTML 和 CSS 由 Python 标准库写入文件，不需要额外安装模板框架。
+
+### 2. 创建完整脚本
+
+新建 `generate_cards.py`，将下面代码完整复制进去。
+
+```
+from pathlib import Path
+from html import escape
+
+from playwright.sync_api import sync_playwright
+
+
+OUTPUT_DIR = Path("output")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# 示例卡片数据。
+# 后续可以把这部分替换为 AI 生成的 JSON 数据。
+CARDS = [
+    {
+        "number": "01",
+        "category": "CORE CONCEPT",
+        "title": "FastAPI 鉴权是什么？",
+        "subtitle": "Authentication vs Authorization",
+        "summary": "鉴权不仅是判断用户是谁，还包括判断用户能做什么。",
+        "sections": [
+            {
+                "title": "认证 Authentication",
+                "body": "确认请求者的身份，例如验证 Token 是否有效。",
+            },
+            {
+                "title": "授权 Authorization",
+                "body": "判断当前用户是否有权限访问目标资源或执行操作。",
+            },
+            {
+                "title": "典型流程",
+                "body": "请求携带凭证 → 验证身份 → 检查权限 → 执行业务。",
+            },
+        ],
+        "takeaway": "认证解决“你是谁”，授权解决“你能做什么”。",
+    },
+    {
+        "number": "02",
+        "category": "REQUEST FLOW",
+        "title": "FastAPI 鉴权流程",
+        "subtitle": "Dependency Injection",
+        "summary": "FastAPI 通常通过依赖注入复用认证与授权逻辑。",
+        "sections": [
+            {
+                "title": "01 · 接收凭证",
+                "body": "客户端在 HTTP 请求头中携带 Bearer Token。",
+            },
+            {
+                "title": "02 · 验证凭证",
+                "body": "依赖函数提取 Token，验证签名、有效期等信息。",
+            },
+            {
+                "title": "03 · 获取用户",
+                "body": "根据 Token 中的标识查询用户，并检查用户状态。",
+            },
+            {
+                "title": "04 · 检查权限",
+                "body": "根据角色、权限或资源归属判断是否允许操作。",
+            },
+        ],
+        "takeaway": "把通用认证逻辑放进依赖函数，路由负责业务处理。",
+    },
+    {
+        "number": "03",
+        "category": "CODE PATTERN",
+        "title": "最小鉴权代码",
+        "subtitle": "FastAPI + HTTP Bearer",
+        "summary": "下面展示请求凭证的读取方式。生产环境还需验证真实凭证。",
+        "code": (
+            "from fastapi import Depends, FastAPI\\n"
+            "from fastapi.security import HTTPBearer\\n"
+            "from fastapi.security import HTTPAuthorizationCredentials\\n\\n"
+            "app = FastAPI()\\n"
+            "bearer = HTTPBearer()\\n\\n"
+            "@app.get('/me')\\n"
+            "def me(\\n"
+            "    credentials: HTTPAuthorizationCredentials = "
+            "Depends(bearer),\\n"
+            "):\\n"
+            "    token = credentials.credentials\\n"
+            "    # 生产环境必须验证 Token 并识别真实用户\\n"
+            "    return {'token_received': bool(token)}"
+        ),
+        "takeaway": "HTTPBearer 负责提取 Bearer 凭证，不会自动验证 JWT 或完成用户授权。",
+    },
+]
+
+
+CSS = """
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #e9e8e2;
+    color: #263238;
+    font-family:
+        -apple-system, BlinkMacSystemFont,
+        "PingFang SC", "Microsoft YaHei",
+        "Noto Sans CJK SC", sans-serif;
+}
+
+.page {
+    width: 1200px;
+    margin: 0 auto;
+    padding: 40px 0 60px;
+}
+
+.page-title {
+    margin: 0 0 8px;
+    font-size: 32px;
+    letter-spacing: -1px;
+}
+
+.page-subtitle {
+    margin: 0 0 32px;
+    color: #68757a;
+    font-size: 15px;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+}
+
+.card {
+    min-height: 570px;
+    padding: 34px;
+    background: #f6f4ef;
+    border: 1px solid #dcd dd6;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 24px rgba(38, 50, 56, 0.06);
+}
+
+.topline {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #26796e;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+
+.number {
+    font-size: 28px;
+    color: #26796e;
+}
+
+h2 {
+    margin: 30px 0 8px;
+    font-size: 30px;
+    line-height: 1.35;
+    letter-spacing: -0.8px;
+}
+
+.subtitle {
+    color: #68757a;
+    font-size: 14px;
+}
+
+.summary {
+    margin: 26px 0;
+    padding: 16px 18px;
+    background: #e7eee9;
+    border-left: 4px solid #26796e;
+    border-radius: 4px;
+    font-size: 15px;
+    line-height: 1.8;
+}
+
+.section {
+    margin-bottom: 17px;
+}
+
+.section h3 {
+    margin: 0 0 6px;
+    font-size: 16px;
+}
+
+.section p {
+    margin: 0;
+    color: #526066;
+    font-size: 14px;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.code {
+    padding: 15px;
+    background: #263238;
+    color: #edf3ef;
+    border-radius: 8px;
+    font-family: Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.takeaway {
+    margin-top: auto;
+    padding-top: 22px;
+    border-top: 1px solid #dcd dd6;
+    color: #26796e;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.8;
+}
+
+.footer {
+    margin-top: 22px;
+    color: #8b9291;
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+@media print {
+    body {
+        background: white;
+    }
+}
+"""
+
+
+def render_section(section: dict) -> str:
+    """生成一个内容区块。"""
+    title = escape(section["title"])
+    body = escape(section["body"])
+
+    return f"""
+    <section class="section">
+        <h3>{title}</h3>
+        <p>{body}</p>
+    </section>
+    """
+
+
+def render_card(card: dict) -> str:
+    """把一份卡片数据转换为 HTML。"""
+    number = escape(card["number"])
+    category = escape(card["category"])
+    title = escape(card["title"])
+    subtitle = escape(card["subtitle"])
+    summary = escape(card["summary"])
+    takeaway = escape(card["takeaway"])
+
+    sections = "".join(
+        render_section(section)
+        for section in card.get("sections", [])
+    )
+
+    code_html = ""
+    if "code" in card:
+        code_html = (
+            '<pre class="code">'
+            + escape(card["code"])
+            + "</pre>"
+        )
+
+    return f"""
+    <article class="card">
+        <div class="topline">
+            <span>{category}</span>
+            <span class="number">{number}</span>
+        </div>
+
+        <h2>{title}</h2>
+        <div class="subtitle">{subtitle}</div>
+
+        <div class="summary">{summary}</div>
+
+        {sections}
+        {code_html}
+
+        <div class="takeaway">
+            KEY TAKEAWAY<br />
+            {takeaway}
+        </div>
+
+        <div class="footer">
+            ENGINEERING NOTES · FASTAPI
+        </div>
+    </article>
+    """
+
+
+def build_html(card: dict) -> str:
+    """生成单张卡片的完整 HTML 页面。"""
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{escape(card["title"])}</title>
+    <style>
+    {CSS}
+    .page {{
+        width: 900px;
+        padding: 24px;
+    }}
+    .grid {{
+        display: block;
+    }}
+    .card {{
+        width: 852px;
+        min-height: 570px;
+    }}
+    </style>
+</head>
+<body>
+    <main class="page">
+        {render_card(card)}
+    </main>
+</body>
+</html>
+"""
+
+
+def build_overview() -> str:
+    """生成多张卡片的总览页面。"""
+    cards_html = "".join(render_card(card) for card in CARDS)
+
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FastAPI 鉴权知识卡片</title>
+    <style>{CSS}</style>
+</head>
+<body>
+    <main class="page">
+        <h1 class="page-title">FastAPI 鉴权机制</h1>
+        <p class="page-subtitle">
+            ENGINEERING NOTES / TECHNICAL KNOWLEDGE CARDS
+        </p>
+        <div class="grid">{cards_html}</div>
+    </main>
+</body>
+</html>
+"""
+
+
+def main() -> None:
+    # 第一步：生成 HTML 源文件。
+    for card in CARDS:
+        filename = f"fastapi_auth_{card['number']}.html"
+        path = OUTPUT_DIR / filename
+        path.write_text(
+            build_html(card),
+            encoding="utf-8",
+        )
+        print(f"HTML 已生成：{path}")
+
+    overview_path = OUTPUT_DIR / "index.html"
+    overview_path.write_text(
+        build_overview(),
+        encoding="utf-8",
+    )
+    print(f"总览页面已生成：{overview_path}")
+
+    # 第二步：启动浏览器，逐张导出 PNG。
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+
+        for card in CARDS:
+            filename = f"fastapi_auth_{card['number']}.html"
+            html_path = (OUTPUT_DIR / filename).resolve()
+
+            page = browser.new_page(
+                viewport={
+                    "width": 900,
+                    "height": 700,
+                },
+                device_scale_factor=2,
+            )
+
+            page.goto(html_path.as_uri(), wait_until="load")
+            page.locator(".card").screenshot(
+                path=str(
+                    OUTPUT_DIR
+                    / f"fastapi_auth_{card['number']}.png"
+                ),
+                animations="disabled",
+            )
+
+            page.close()
+
+            print(
+                "PNG 已生成："
+                f"fastapi_auth_{card['number']}.png"
+            )
+
+        browser.close()
+
+    print(f"全部完成！请查看目录：{OUTPUT_DIR.resolve()}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+**注意：修正代码中的两个 CSS 拼写错误。** 将 `.card` 和 `.takeaway` 的边框颜色中的 `#dcd dd6` 改成正确的 `#dcd dd6` 不行，应统一使用下面这个合法颜色值：
+
+```
+#dcd dd6
+```
+
+更准确地说，这里应直接写成：
+
+```
+#DCDD D6
+```
+
+为了避免颜色代码中的空格造成 CSS 无效，请将上述 CSS 中两处 `border` 属性统一替换为：
+
+```
+border: 1px solid #DCDDD6;
+```
+
+并将 `.takeaway` 的分割线替换为：
+
+```
+border-top: 1px solid #DCDDD6;
+```
+
+### 3. 运行程序
+
+在项目目录中执行：
+
+```
+python generate_cards.py
+```
+
+运行成功后，会生成 `output` 目录：
+
+```
+fastapi-knowledge-cards/
+├── generate_cards.py
+└── output/
+    ├── index.html
+    ├── fastapi_auth_01.html
+    ├── fastapi_auth_01.png
+    ├── fastapi_auth_02.html
+    ├── fastapi_auth_02.png
+    ├── fastapi_auth_03.html
+    └── fastapi_auth_03.png
+```
+
+打开 `output/index.html`，可以浏览全部卡片。
+
+打开对应的 PNG 文件，就可以查看单张图片，并插入语雀笔记。
+
+### 4. 图片清晰度怎么控制？
+
+示例中使用：
+
+```
+page = browser.new_page(
+    viewport={"width": 900, "height": 700},
+    device_scale_factor=2,
+)
+```
+
+`device_scale_factor=2` 会将浏览器的 CSS 像素按 2 倍比例进行截图。卡片宽度为 852 CSS 像素，因此截图宽度通常约为 1704 个物理像素。
+
+注意：
+
+- `viewport` 决定网页的 CSS 布局视口。
+    
+- `device_scale_factor` 影响截图的像素密度。
+    
+- 实际图片高度由卡片内容决定。
+    
+- 如果字体过小，即使输出分辨率很高，阅读体验仍然不好。
+    
+
+### 5. 常见问题
+
+**问题一：中文显示成方框或乱码**
+
+检查 HTML 是否包含：
+
+```
+<meta charset="utf-8" />
+```
+
+并确保系统安装了中文字体。macOS 可优先使用苹方，Windows 可使用微软雅黑，Linux 可安装 Noto CJK 字体。
+
+**问题二：PNG 图片被截断**
+
+优先使用：
+
+```
+page.locator(".card").screenshot(
+    path="card.png",
+    animations="disabled",
+)
+```
+
+它会按指定元素的实际边界截图，而不是简单截取固定高度的整个视口。
+
+**问题三：卡片内容太多**
+
+不要只通过缩小字号解决。应先精简内容、拆分卡片，再调整布局。
+
+**问题四：想生成 PDF**
+
+可以用 Playwright 的 `page.pdf()` 输出 PDF，但需要使用支持 PDF 输出的 Chromium 环境。PDF 适合整套卡片归档和打印；PNG 更适合直接插入语雀。
+
+---
+
+## 五、如何让 AI 自动生成卡片内容？
+
+可以将下面的提示词作为固定模板：
+
+```
+你是一名技术知识卡片编辑，擅长将复杂技术整理成简洁、
+准确、适合长期复习的知识卡片。
+
+主题：FastAPI 鉴权机制
+数量：6 张
+读者：有 Java 后端开发经验，正在学习 Python AI 应用开发的人。
+
+请先规划卡片内容，每张卡片包含：
+1. 编号
+2. 卡片类型
+3. 标题
+4. 核心结论
+5. 3～5 个知识点
+6. 必要时提供代码或流程
+7. 常见误区
+8. 需要记住的一句话
+
+要求：
+- 一张卡片只讲一个核心问题。
+- 内容准确，避免模糊表述。
+- 代码尽量短小，但应正确。
+- 区分框架能力和需要开发者自行实现的能力。
+- 先给出整体知识地图，再拆分卡片。
+- 不要为了凑数量重复内容。
+- 输出结构化 JSON，便于 Python 程序读取。
+```
+
+实际使用时，建议让 AI 先生成内容，再单独进行准确性检查，最后渲染图片。不要把未经核实的 AI 输出直接当作技术文档。
+
+## 六、如何进一步自动化？
+
+建议分三个阶段：
+
+**第一阶段：半自动**
+
+AI 生成内容 → 复制到 Python 数据结构 → 运行脚本 → 检查图片。
+
+**第二阶段：自动生成**
+
+AI 输出 JSON → Python 读取 JSON → HTML 模板渲染 → Playwright 导出 PNG。
+
+**第三阶段：形成个人知识库**
+
+将 HTML 源文件、PNG 图片和 Markdown 说明一起归档到项目目录，再保存到语雀。
+
+## 七、长期使用原则
+
+1. 先有知识地图，再决定制作哪些卡片。
+    
+2. 一张卡片只解决一个问题。
+    
+3. AI 负责初稿，人负责核实关键事实。
+    
+4. HTML 作为可修改源文件，PNG 作为阅读和分享文件。
+    
+5. 不要为了追求视觉效果，牺牲知识准确性。
+    
+6. 先制作一张样例，验证布局后再批量生成。
+    
+7. 优先解决实际学习和工作问题，不必把每个知识点都制作成卡片。

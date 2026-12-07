@@ -1,0 +1,528 @@
+---
+title: "Docker 安装 PostgreSQL 与 Python 基本操作"
+description: "数据库容器、Psycopg 与 SQLAlchemy 接入"
+---
+
+记录日期：2026 年 10 月 21 日。
+
+本文面向 Mac 本地开发，使用 Docker Compose 安装 PostgreSQL，再用 Python 完成连接、建表和增删改查。内容为操作教程，尚未在你的电脑上实际安装或运行验证，不代表已经完成学习。
+
+## 一、先理解连接关系
+
+PostgreSQL 是关系型数据库，作用类似 Java 项目里常用的 MySQL。Docker 提供数据库运行环境；Python 通过数据库驱动连接 PostgreSQL。
+
+```text
+Mac 上的 Python 程序
+    → 127.0.0.1:5432（主机端口）
+    → PostgreSQL 容器的 5432 端口
+    → 数据保存到 Docker 命名卷
+```
+
+| 工具 | 用途 | Java 中的类似概念 |
+| --- | --- | --- |
+| PostgreSQL | 保存结构化数据 | MySQL |
+| Psycopg 3 | Python 的 PostgreSQL 驱动 | JDBC 驱动 |
+| SQLAlchemy | 数据库连接管理、SQL 表达式、ORM | 部分用途类似 JPA / Hibernate |
+| Docker Compose | 声明数据库运行配置 | 用配置统一管理服务 |
+
+先用 Psycopg 理解 SQL 和事务，再按项目需要使用 SQLAlchemy。
+
+## 二、准备 Docker 和练习目录
+
+安装 [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/)，根据 Mac 芯片选择 Apple silicon 或 Intel 版本。安装后启动 Docker Desktop，等引擎就绪。
+
+在终端检查：
+
+```bash
+docker --version
+docker compose version
+docker info
+```
+
+前两条检查客户端，`docker info` 能正常返回服务端信息才说明 Docker 引擎可用。出现 `Cannot connect to the Docker daemon` 时先检查 Docker Desktop 是否启动。
+
+创建独立练习目录，后续终端命令都在这里执行：
+
+```bash
+mkdir -p ~/postgres-python-demo
+cd ~/postgres-python-demo
+```
+
+## 三、用 Docker Compose 启动 PostgreSQL
+
+在练习目录中新建 `compose.yaml`：
+
+```yaml
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: local_demo_password
+      POSTGRES_DB: app_demo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d app_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+```
+
+这是本地练习配置，密码是示例值。真实项目不要把真实凭证提交到仓库；生产环境还需要独立设计权限、备份和网络访问。
+
+关键配置解释：
+
+- `postgres:17`：固定 PostgreSQL 大版本，避免 `latest` 随大版本变化。这个标签仍会更新到 17 的后续补丁版本。
+- `POSTGRES_USER`：首次初始化时创建的用户。官方镜像创建的这个用户具有超级用户权限，适合本地练习；生产应用应使用权限受限的账号。
+- `POSTGRES_DB`：首次初始化时创建的数据库 `app_demo`。
+- `127.0.0.1:5432:5432`：将 Mac 本机的 5432 映射到容器的 5432，仅供本机访问。
+- `postgres_data`：命名卷，数据库文件不会只保存在容器可写层中。
+- `healthcheck`：检测服务是否开始接受连接；它不替代 Python 的账号密码连接测试。
+- `restart: unless-stopped`：Docker 引擎运行时按策略重启容器，手动停止的容器不会因此自动启动。
+
+本例的挂载路径适用于 PostgreSQL 17。官方镜像 PostgreSQL 18 起调整了数据目录约定，升级时应查阅对应版本说明；不能只改镜像标签并直接复用旧大版本的数据卷。
+
+启动和检查：
+
+```bash
+docker compose up -d
+docker compose ps
+docker compose logs --tail=50 postgres
+```
+
+第一次启动需要拉取镜像并初始化数据库。`docker compose ps` 中显示 `healthy` 后再继续连接。
+
+### 直接进入数据库
+
+Mac 不需要额外安装 `psql`，可以使用容器里的客户端：
+
+```bash
+docker compose exec postgres psql -U demo -d app_demo
+```
+
+进入后执行：
+
+```sql
+SELECT version();
+SELECT current_database(), current_user;
+```
+
+常用 `psql` 命令：
+
+```text
+\l                 查看数据库
+\dt                查看当前 schema 中的表
+\d users           查看 users 表结构
+\q                 退出
+```
+
+SQL 语句通常以分号结束；`\dt` 这类命令是 `psql` 命令，不是 SQL。容器内的本地连接可能按镜像默认规则无需密码，不能用它证明主机端的密码正确。
+
+## 四、配置 Python 环境
+
+建议使用 Python 3.10 或更新版本。在练习目录执行：
+
+```bash
+python3 --version
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "psycopg[binary]"
+```
+
+`psycopg[binary]` 提供预编译依赖，适合本地入门，通常无需自行安装编译工具或 `libpq`。安装时包名带方括号，在 zsh 中应加引号。Psycopg 3 使用 `import psycopg`，不是 `import psycopg2`。
+
+设置连接参数，值要与 Compose 配置一致：
+
+```bash
+export PGHOST=127.0.0.1
+export PGPORT=5432
+export PGDATABASE=app_demo
+export PGUSER=demo
+export PGPASSWORD=local_demo_password
+```
+
+这些环境变量只对当前终端及其启动的进程生效。新开终端后要重新激活虚拟环境并设置变量。不要把包含真实密码的命令记录提交到仓库。
+
+### 最小连接测试
+
+新建 `check_connection.py`：
+
+```python
+import psycopg
+
+with psycopg.connect(connect_timeout=5) as conn:
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database(), current_user, version()")
+        print(cur.fetchone())
+```
+
+运行：
+
+```bash
+python check_connection.py
+```
+
+Psycopg 会读取前面设置的 `PGHOST` 等环境变量。能打印数据库名 `app_demo`、用户 `demo` 和版本信息，说明 Python 经主机端口成功连接了数据库。
+
+## 五、完整 Python 增删改查示例
+
+新建 `crud_demo.py`：
+
+```python
+import psycopg
+from psycopg.rows import dict_row
+
+
+def main():
+    with psycopg.connect(connect_timeout=5, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    username VARCHAR(50) NOT NULL UNIQUE,
+                    email VARCHAR(100),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+
+            # 使用 upsert，让示例重复运行时不因用户名重复而失败。
+            cur.execute(
+                """
+                INSERT INTO users (username, email)
+                VALUES (%s, %s)
+                ON CONFLICT (username)
+                DO UPDATE SET email = EXCLUDED.email
+                RETURNING id, username, email
+                """,
+                ("tao_demo", "tao@example.com"),
+            )
+            user = cur.fetchone()
+            print("新增或更新：", user)
+            user_id = user["id"]
+
+            cur.execute(
+                "SELECT id, username, email FROM users WHERE id = %s",
+                (user_id,),
+            )
+            print("查询一条：", cur.fetchone())
+
+            cur.execute(
+                "SELECT id, username, email FROM users ORDER BY id LIMIT %s",
+                (10,),
+            )
+            print("查询多条：", cur.fetchall())
+
+            cur.execute(
+                "UPDATE users SET email = %s WHERE id = %s RETURNING id, email",
+                ("new@example.com", user_id),
+            )
+            print("修改：", cur.fetchone())
+
+            cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+            print("删除条数：", cur.rowcount)
+
+    print("事务已提交，连接已关闭")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+运行：
+
+```bash
+python crud_demo.py
+```
+
+示例会建表、插入或更新 `tao_demo`、查询、修改，然后删除这条示例数据。因此成功后表还在，但这条记录不会保留。`CREATE TABLE IF NOT EXISTS` 不会修改已有表结构。
+
+### 参数绑定与返回结果
+
+- `%s` 是 Psycopg 的参数占位符，数字和字符串都使用它，不要给占位符再加引号。
+- SQL 和参数分开传递，不能用 f-string 拼接用户输入，否则存在 SQL 注入风险。
+- 单个参数写成 `(user_id,)`，逗号用于构造单元素元组。
+- `fetchone()` 返回一行，无结果时为 `None`；`fetchall()` 返回列表，无结果时为空列表。
+- `dict_row` 让结果按字段名读取；默认返回元组。
+- `RETURNING` 可以直接拿到本次新增或修改的行，常用于获取主键。
+- 参数绑定用于数据值。动态表名、列名需要用 `psycopg.sql.Identifier` 等 API，不能当普通 `%s` 参数传入。
+
+### 事务与回滚
+
+`with psycopg.connect(...) as conn` 正常结束时提交，发生未处理异常时回滚，退出时关闭连接。上面整组操作属于同一个事务，任何一步失败都会回滚本次修改。
+
+如果希望每个业务操作独立提交，可以使用不同连接上下文，或者在长连接中使用 `with conn.transaction():` 划分事务。手动管理时使用 `conn.commit()` 和 `conn.rollback()`。
+
+SQL 出错后，同一事务通常不能继续正常执行；如果在连接上下文内部捕获异常并继续使用连接，要先回滚，或用事务上下文管理回滚。不要只打印异常后继续执行 SQL。
+
+## 六、接入 SQLAlchemy 2.x
+
+如果项目已经使用 SQLAlchemy，可以继续沿用已有 ORM 代码，换成 PostgreSQL 方言和 Psycopg 驱动。
+
+```bash
+python -m pip install sqlalchemy "psycopg[binary]"
+```
+
+新建 `sqlalchemy_demo.py`，仍使用前面的环境变量：
+
+```python
+import os
+
+from sqlalchemy import URL, create_engine, text
+
+database_url = URL.create(
+    drivername="postgresql+psycopg",
+    username=os.environ["PGUSER"],
+    password=os.environ["PGPASSWORD"],
+    host=os.environ["PGHOST"],
+    port=int(os.environ["PGPORT"]),
+    database=os.environ["PGDATABASE"],
+)
+
+engine = create_engine(database_url, pool_pre_ping=True)
+
+try:
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("SELECT CAST(:value AS INTEGER) AS result"),
+            {"value": 123},
+        ).mappings().one()
+        print(row["result"])
+finally:
+    engine.dispose()
+```
+
+```bash
+python sqlalchemy_demo.py
+```
+
+`URL.create()` 会处理密码里的特殊字符。`engine.begin()` 正常退出提交，异常退出回滚。SQLAlchemy 的 `text()` 使用 `:value` 参数形式，与 Psycopg 的 `%s` 不同。
+
+继续使用 ORM 时，参考 [SQLAlchemy 常用增删改查](/study/python-db/sqlalchemy-crud)。将其中 MySQL 的连接配置替换为这里的 `postgresql+psycopg`，普通 ORM CRUD 可以复用；不要把 MySQL 的建库语句、字符集参数直接搬到 PostgreSQL。
+
+Web 服务通常在应用生命周期内共享 `engine`，每次请求独立创建和关闭 Session，不要每次请求都创建引擎，也不要让并发请求共享一个 Session。当前示例是同步代码；异步服务需要按实际需求配置异步驱动和 AsyncSession。
+
+### SQLAlchemy ORM 完整 CRUD 与 .env 配置
+
+补充日期：2026 年 10 月 21 日。下面使用独立的 `orm_users` 表，避免与前面 Psycopg 示例的表结构混用。
+
+在 Python 项目目录安装依赖：
+
+```bash
+python -m pip install sqlalchemy "psycopg[binary]" python-dotenv
+```
+
+在项目目录创建 `.env`，账号、密码、数据库名必须与当前数据库一致。以下密码只是教程示例，不代表已核实当前数据库密码：
+
+```dotenv
+PGHOST=127.0.0.1
+PGPORT=5432
+PGDATABASE=app_demo
+PGUSER=demo
+PGPASSWORD=local_demo_password
+```
+
+将 `.env` 和 `.venv/` 加入项目 `.gitignore`。可以提交 `.env.example`，但其中只放示例值。`.env` 不会被 Python 自动读取，需要下面的 `load_dotenv()`；已有终端环境变量默认优先于 `.env`，修改文件后若值没变化，检查之前是否执行过 `export`。
+
+| 变量 | 说明 |
+| --- | --- |
+| `PGHOST` | Python 在 Mac 上运行时用 `127.0.0.1`；同一 Compose 网络的容器内用 `postgres` |
+| `PGPORT` | Mac 上使用映射到主机的端口；容器间使用 `5432` |
+| `PGDATABASE` | 已创建的数据库名，`create_all()` 不会创建数据库 |
+| `PGUSER` / `PGPASSWORD` | 已有数据库账号和密码，修改 `.env` 不会修改数据库账号 |
+
+新建 `orm_crud.py`，与 `.env` 放在同一目录：
+
+```python
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from sqlalchemy import URL, String, create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+database_url = URL.create(
+    drivername="postgresql+psycopg",
+    username=os.environ["PGUSER"],
+    password=os.environ["PGPASSWORD"],
+    host=os.environ["PGHOST"],
+    port=int(os.environ["PGPORT"]),
+    database=os.environ["PGDATABASE"],
+)
+engine = create_engine(database_url, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "orm_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True)
+    email: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+
+def create_user(username: str, email: str) -> int:
+    with SessionLocal.begin() as session:
+        user = User(username=username, email=email)
+        session.add(user)
+        session.flush()
+        return user.id
+
+
+def list_users() -> list[dict]:
+    with SessionLocal() as session:
+        users = session.scalars(select(User).order_by(User.id).limit(20)).all()
+        return [
+            {"id": user.id, "username": user.username, "email": user.email}
+            for user in users
+        ]
+
+
+def update_email(user_id: int, email: str) -> bool:
+    with SessionLocal.begin() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            return False
+        user.email = email
+        return True
+
+
+def delete_user(user_id: int) -> bool:
+    with SessionLocal.begin() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            return False
+        session.delete(user)
+        return True
+
+
+def main():
+    from uuid import uuid4
+
+    try:
+        Base.metadata.create_all(engine)
+        username = f"demo_{uuid4().hex[:12]}"
+        user_id = create_user(username, "tao@example.com")
+        print("新增主键：", user_id)
+        print("查询：", list_users())
+        print("修改成功：", update_email(user_id, "new@example.com"))
+        print("修改后：", list_users())
+        print("删除成功：", delete_user(user_id))
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+执行 `python orm_crud.py`。示例每次生成新的练习用户名，执行成功后删除本次创建的记录，表仍保留。
+
+- `SessionLocal.begin()` 创建 Session 和事务，正常退出自动提交，异常退出自动回滚，并关闭 Session；提交失败时异常仍会向外抛出。
+- `flush()` 把新增操作发送到数据库，以取得主键，但尚未提交事务。
+- `session.get(User, user_id)` 按主键查找，没有记录时返回 `None`。
+- 查询函数在 Session 关闭前转换为字典，便于后续输出或返回 API。
+- 每个写入函数各自提交，因此整个演示并非一个事务；后续操作失败不会撤销此前已提交的操作。
+- `create_all()` 只创建缺失的表，不修改已有表结构；正式项目用 Alembic 管理迁移。
+
+## 七、日常管理与数据持久化
+
+在包含 `compose.yaml` 的练习目录执行：
+
+```bash
+# 查看状态和日志
+docker compose ps
+docker compose logs -f --tail=100 postgres
+
+# 停止、启动、重启
+docker compose stop
+docker compose start
+docker compose restart postgres
+
+# 删除容器和网络，保留命名卷
+docker compose down
+
+# 再次创建容器，复用原有命名卷
+docker compose up -d
+
+# 查看命名卷
+docker volume ls
+```
+
+`docker compose logs -f` 会持续显示日志，按 `Control + C` 退出日志查看，不会停止数据库。
+
+Compose 默认以目录名区分项目，卷名通常类似 `postgres-python-demo_postgres_data`。换目录或更改项目名可能创建另一个卷，数据库看起来会像全新初始化。
+
+`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB` 只在空数据目录首次初始化时生效。修改 Compose 中的密码并重启，不会修改现有数据库密码；已有用户应通过 SQL `ALTER ROLE` 修改，再同步应用配置。
+
+命名卷不是备份。下面命令会删除本项目的命名卷和其中的数据库数据，只有确认练习数据可以丢弃、需要彻底重建时才执行：
+
+```bash
+docker compose down -v
+```
+
+### 简单备份与恢复
+
+数据库运行时导出 SQL 文件到 Mac：
+
+```bash
+docker compose exec -T postgres pg_dump -U demo -d app_demo > app_demo_backup.sql
+```
+
+恢复到已经创建好的空目标数据库。下面使用同名数据库举例，只适合它为空时执行：
+
+```bash
+docker compose exec -T postgres psql -U demo -d app_demo -v ON_ERROR_STOP=1 < app_demo_backup.sql
+```
+
+恢复到已有表和数据的库可能因重复对象或唯一约束失败。`pg_dump` 备份的是单个数据库，不包含完整的集群角色配置；备份文件也可能含业务数据，应妥善保存。大版本升级需采用受支持的迁移方式，如导出恢复或 `pg_upgrade`。
+
+## 八、常见问题
+
+| 问题 | 检查与处理 |
+| --- | --- |
+| 主机 5432 端口被占用 | 把映射改为 `127.0.0.1:5433:5432`，执行 `docker compose up -d`，Python 中设置 `PGPORT=5433` |
+| `Connection refused` | 检查 Docker 引擎、`docker compose ps`、健康状态和端口；初始化尚未完成时稍后再连 |
+| `password authentication failed` | 核对账号密码、环境变量和是否连接了预期实例；旧卷不会因修改 Compose 密码自动更新 |
+| `database ... does not exist` | 核对 `PGDATABASE`，检查卷首次初始化时使用的数据库名 |
+| `No module named psycopg` | 激活 `.venv`，用 `python -m pip show psycopg` 检查当前解释器中的依赖 |
+| `relation users does not exist` | 在同一个数据库执行建表步骤，检查 schema 和事务是否已提交 |
+| `duplicate key value violates unique constraint` | 唯一字段重复；按业务需要拒绝重复、更新已有记录或使用 `ON CONFLICT` |
+| `current transaction is aborted` | 找到之前的 SQL 错误，回滚事务后再执行 |
+| Python 也放进了 Docker 后连接失败 | 同一 Compose 网络中主机名用服务名 `postgres`，端口用容器端口 `5432`；`127.0.0.1` 指 Python 自己的容器 |
+
+在同一 Compose 网络里，连接形如 `postgres:5432`；在 Mac 上运行 Python，连接形如 `127.0.0.1:5432`。这两个地址取决于程序运行位置。
+
+## 九、最小实践对照
+
+下面是建议验证项，尚未确认实际完成：
+
+- [ ] Docker 引擎正常运行，PostgreSQL 容器显示 `healthy`。
+- [ ] `check_connection.py` 能打印正确数据库、账号和版本。
+- [ ] `crud_demo.py` 能完成建表和增删改查，重复运行成功。
+- [ ] 理解 `%s` 参数绑定和事务自动提交、回滚。
+- [ ] `docker compose down` 后再启动，`users` 表仍然存在。
+- [ ] `sqlalchemy_demo.py` 能打印 `123`。
+
+## 参考资料
+
+- [PostgreSQL 官方 Docker 镜像说明](https://hub.docker.com/_/postgres)
+- [Docker Compose 文档](https://docs.docker.com/compose/)
+- [Psycopg 3 安装说明](https://www.psycopg.org/psycopg3/docs/basic/install.html)
+- [Psycopg 参数绑定](https://www.psycopg.org/psycopg3/docs/basic/params.html)
+- [Psycopg 事务管理](https://www.psycopg.org/psycopg3/docs/basic/transactions.html)
+- [SQLAlchemy PostgreSQL 方言](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html)

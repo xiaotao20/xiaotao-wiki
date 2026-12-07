@@ -12,6 +12,7 @@ Tao 的个人知识库文档站，基于 [Mintlify](https://mintlify.com) 构建
 - **编程**：Java、Python 的学习笔记和代码示例
 - **人工智能**：大语言模型基础、提示词工程
 - **笔记**：阅读笔记、效率方法
+- **学习笔记**：31 篇按主题整理的学习笔记（开发工具、Python 与数据库、AI 应用开发、Web 开发与部署、JVM、CPU、知识卡片、学习方法、求职与项目）
 
 ## 技术实现
 
@@ -21,6 +22,7 @@ Tao 的个人知识库文档站，基于 [Mintlify](https://mintlify.com) 构建
 - **字体**：正文 Inter，标题 Inter Tight，代码 IBM Plex Mono
 - **导航**：`docs.json` 中的 `navigation.tabs` 定义顶部标签，每个标签下用 `groups` 组织侧边栏
 - **自定义样式**：根目录的 `style.css` 会被自动加载，包含 Copy page 胶囊圆角、代码字体和提示块配色
+- **自定义脚本**：`script.js` 提供流星雨背景特效，系统开启「减少动态效果」时自动关闭；深色模式还会叠加 `images/星空.jpeg` 夜空图
 
 ## 本地开发
 

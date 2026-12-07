@@ -1,0 +1,316 @@
+---
+title: "SQLAlchemy 常用增删改查"
+description: "ORM、CRUD、事务与回滚"
+---
+
+记录日期：2026 年 10 月 18 日。
+
+本文使用 SQLAlchemy 2.x ORM 风格，并以 MySQL 为例，从安装驱动、创建数据库和连接 `engine` 开始，再演示 CRUD。普通 ORM CRUD 大多可以跨 PostgreSQL、MySQL、SQLite 等数据库复用；连接配置、数据类型和数据库专属功能仍可能不同。
+
+## 一、安装依赖并创建 MySQL 数据库
+
+安装 SQLAlchemy 和 PyMySQL 驱动：
+
+```bash
+pip install sqlalchemy pymysql
+```
+
+先在 MySQL 中创建数据库。可以使用 MySQL 客户端、Workbench 等工具执行：
+
+```sql
+CREATE DATABASE sqlalchemy_demo
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+```
+
+这里假设 MySQL 在本机 `127.0.0.1:3306`，用户名为 `root`。把密码替换成自己的 MySQL 密码。生产项目应从环境变量或密钥管理服务读取凭证，不要把真实密码提交到代码仓库。
+
+## 二、创建 Engine、Base、模型和 Session
+
+`engine` 负责管理数据库连接，并告诉 SQLAlchemy 如何连接 MySQL。URL 中的 `mysql+pymysql` 表示使用 MySQL 方言和 PyMySQL 驱动：
+
+```python
+from sqlalchemy import URL, String, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+database_url = URL.create(
+    drivername="mysql+pymysql",
+    username="root",
+    password="替换为你的密码",
+    host="127.0.0.1",
+    port=3306,
+    database="sqlalchemy_demo",
+    query={"charset": "utf8mb4"},
+)
+
+engine = create_engine(
+    database_url,
+    pool_pre_ping=True,
+)
+
+# 测试连接：能成功执行并打印版本号，说明连接配置可用
+from sqlalchemy import text
+
+with engine.connect() as connection:
+    print(connection.scalar(text("SELECT VERSION()")))
+
+class Base(DeclarativeBase):
+    pass
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(100), nullable=True, default=None)
+
+SessionLocal = sessionmaker(bind=engine)
+```
+
+`URL.create()` 会安全处理密码中的 `@`、`/` 等特殊字符，避免手工拼接连接字符串时转义错误。也可以写成 URL 字符串：
+
+```text
+mysql+pymysql://用户名:密码@主机:端口/数据库名?charset=utf8mb4
+```
+
+若密码含特殊字符，手工拼接时需要 URL 编码；初学和动态配置时优先使用 `URL.create()`。
+
+`Base` 是声明式模型的共同基类。`User` 类映射到 `users` 表。为了让练习示例能直接建表，可以执行：
+
+```python
+Base.metadata.create_all(engine)
+```
+
+这会创建尚不存在的表，但不会自动把已有表改成模型的新结构。正式项目通常使用 Alembic 管理表结构迁移，而不是依赖 `create_all()` 修改生产数据库。
+
+`SessionLocal` 是 Session 工厂；创建 session 时它使用前面配置好的 `engine`。`Session` 负责跟踪 ORM 对象、执行 SQL 和管理事务。每次操作用完后应关闭 session，通常使用上下文管理器：
+
+```python
+with SessionLocal() as session:
+    # 在这里执行后面的 CRUD 操作
+    ...
+```
+
+下面每段 CRUD 示例都可以放进这个 `with` 代码块中。`session.add()` 等操作通常先修改 session 中的状态；`commit()` 才会提交事务。
+
+## 三、新增 Create
+
+### 新增一条
+
+```python
+user = User(username="tao", email="tao@example.com")
+session.add(user)
+session.commit()
+session.refresh(user)  # 从数据库刷新对象，例如读取自增 id
+
+print(user.id)
+```
+
+### 新增多条
+
+```python
+users = [
+    User(username="alice", email="alice@example.com"),
+    User(username="bob", email="bob@example.com"),
+]
+
+session.add_all(users)
+session.commit()
+```
+
+`add()` 和 `add_all()` 将 ORM 对象加入当前 session。数据库约束（例如唯一约束）通常在 `flush()` 或 `commit()` 时才会真正检查。
+
+## 四、查询 Read
+
+SQLAlchemy 2.x 推荐使用 `select()` 构造查询，再用 `Session` 执行。
+
+### 按主键查询
+
+```python
+user = session.get(User, 1)
+```
+
+找不到时返回 `None`。
+
+### 按条件查询一条
+
+```python
+from sqlalchemy import select
+
+stmt = select(User).where(User.username == "tao")
+user = session.scalars(stmt).first()
+```
+
+如果要求必须恰好一条，可以用：
+
+```python
+user = session.scalars(stmt).one()
+```
+
+`one()` 在没有结果或有多条结果时会抛出异常；若期望没有结果时返回 `None`，可用 `one_or_none()`。
+
+### 查询多条
+
+```python
+stmt = select(User).where(User.username.like("a%"))
+users = session.scalars(stmt).all()
+
+for user in users:
+    print(user.id, user.username)
+```
+
+### 分页查询
+
+```python
+from sqlalchemy import func, select
+
+page = 2          # 用户请求的页码，从 1 开始
+page_size = 10    # 每页条数
+offset = (page - 1) * page_size
+
+# 数据查询：按 id 稳定排序，再跳过前 offset 条，最多取 page_size 条
+data_stmt = (
+    select(User)
+    .order_by(User.id.desc())
+    .offset(offset)
+    .limit(page_size)
+)
+users = session.scalars(data_stmt).all()
+
+# 总数查询：分页之前符合条件的记录总数，不受 limit/offset 影响
+count_stmt = select(func.count()).select_from(User)
+total = session.scalar(count_stmt)
+
+result = {
+    "items": users,
+    "page": page,
+    "page_size": page_size,
+    "total": total,
+    "pages": (total + page_size - 1) // page_size,
+}
+```
+
+核心换算公式是 `offset = (page - 1) * page_size`。例如每页 10 条：第 1 页跳过 0 条，第 2 页跳过 10 条，第 3 页跳过 20 条。`offset()` 对应 SQL 的 `OFFSET`，`limit()` 对应 SQL 的 `LIMIT`。
+
+如果列表有筛选条件，数据查询和总数查询必须使用相同条件，否则 `items` 与 `total` 对不上。例如：
+
+```python
+condition = User.username.like("a%")
+
+data_stmt = (
+    select(User)
+    .where(condition)
+    .order_by(User.id.desc())
+    .offset(offset)
+    .limit(page_size)
+)
+count_stmt = select(func.count()).select_from(User).where(condition)
+```
+
+实际接口中还应校验 `page >= 1`、`page_size > 0`，并限制每页最大条数，避免客户端请求过大的结果集。排序字段应稳定且最好包含唯一键（如 `id`），否则记录可能在不同页重复或遗漏。非常大的 `offset` 在大表上可能变慢；这类场景可考虑基于上一页最后一个键值的游标分页。
+
+## 五、修改 Update
+
+### 修改 ORM 对象
+
+```python
+user = session.get(User, 1)
+
+if user is not None:
+    user.email = "new@example.com"
+    session.commit()
+```
+
+ORM 会跟踪对象属性变化，在提交时生成对应的 `UPDATE`。
+
+### 按条件批量更新
+
+```python
+from sqlalchemy import update
+
+stmt = (
+    update(User)
+    .where(User.username == "tao")
+    .values(email="new@example.com")
+)
+result = session.execute(stmt)
+session.commit()
+
+print(result.rowcount)  # 受影响行数（具体支持情况取决于驱动）
+```
+
+批量更新直接执行 SQL，不会像逐个修改 ORM 对象那样逐条加载对象。若同一 session 中已加载相关对象，需注意 ORM 会话中的对象状态同步行为。
+
+## 六、删除 Delete
+
+### 删除 ORM 对象
+
+```python
+user = session.get(User, 1)
+
+if user is not None:
+    session.delete(user)
+    session.commit()
+```
+
+### 按条件批量删除
+
+```python
+from sqlalchemy import delete
+
+stmt = delete(User).where(User.username == "old_user")
+result = session.execute(stmt)
+session.commit()
+
+print(result.rowcount)
+```
+
+批量 `delete()` 直接执行 SQL。它与 `session.delete(obj)` 的 ORM 对象级联行为不同；如果依赖 `relationship(cascade=...)`，应了解批量删除不会逐个加载对象并执行同样的 ORM 级联流程。数据库外键级联则由数据库约束配置决定。
+
+## 七、事务、回滚与异常处理
+
+一次业务操作通常应放在同一个事务里。成功时提交；失败时回滚，避免 session 留在失败事务状态：
+
+```python
+try:
+    user = User(username="tao", email="tao@example.com")
+    session.add(user)
+    session.commit()
+except Exception:
+    session.rollback()
+    raise
+```
+
+也可以使用 `session.begin()` 管理事务：代码块正常结束时自动提交，异常时自动回滚：
+
+```python
+with SessionLocal.begin() as session:
+    session.add(User(username="tao", email="tao@example.com"))
+```
+
+不要把一个长期存活的 `Session` 随意共享给多个请求或多个线程；Web 项目通常为每个请求创建并关闭自己的 session。
+
+## 八、常用操作速查
+
+| 操作 | 常用写法 |
+| --- | --- |
+| 新增一个对象 | `session.add(obj)` |
+| 新增多个对象 | `session.add_all(objects)` |
+| 按主键查询 | `session.get(User, primary_key)` |
+| 条件查询 | `session.scalars(select(User).where(...)).all()` |
+| 修改对象 | `obj.field = value`，然后 `session.commit()` |
+| 删除对象 | `session.delete(obj)`，然后 `session.commit()` |
+| 执行批量更新 | `session.execute(update(User).where(...).values(...))` |
+| 执行批量删除 | `session.execute(delete(User).where(...))` |
+| 提交事务 | `session.commit()` |
+| 回滚事务 | `session.rollback()` |
+
+## 九、容易混淆的几个方法
+
+- `session.add(obj)`：把对象加入 session，不代表已经提交到数据库。
+- `session.flush()`：把当前待执行改动发送给数据库，但事务仍未提交；之后仍可回滚。
+- `session.commit()`：提交当前事务，使改动正式生效。
+- `session.refresh(obj)`：从数据库重新读取对象字段。
+- `session.rollback()`：撤销当前事务中尚未提交的改动。
+
+旧教程常见的 `session.query(User).filter(...).all()` 属于较早的查询风格。SQLAlchemy 2.x 新代码优先使用 `select()`、`session.execute()` 和 `session.scalars()`。

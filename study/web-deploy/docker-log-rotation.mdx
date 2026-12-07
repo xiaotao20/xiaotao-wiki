@@ -1,0 +1,129 @@
+---
+title: "Docker 日志清理与自动轮转"
+description: "日志清理、自动轮转与数据保留"
+---
+
+记录日期：2026 年 10 月 14 日。
+
+适用范围：Mac Docker Desktop，以官方 standalone 脚本创建的 `milvus-standalone` 容器为例。
+
+状态：操作参考，尚未收到用户已清理日志或已配置轮转的确认。
+
+## 一、先区分日志与数据
+
+`docker logs` 查看的是容器程序写到标准输出和标准错误的日志，由 Docker 的日志驱动处理。Mac Docker Desktop 在 Linux 虚拟机中运行容器，这些日志通常保存在虚拟机中，不是 Mac 上能直接打开的普通目录。
+
+`~/docker/milvus/volumes/milvus` 是本次安装使用的数据库持久化目录，不要作为日志删除。如果 Milvus 单独写文件日志，Docker 的容器日志轮转不会管理那些文件。
+
+查看当前日志驱动、轮转设置与路径：
+
+```bash
+docker inspect --format '{{json .HostConfig.LogConfig}}' milvus-standalone
+docker inspect --format '{{.LogPath}}' milvus-standalone
+```
+
+路径可能是 `/var/lib/docker/containers/...`，它属于 Docker 的 Linux 虚拟机。不同日志驱动的路径和存储方式不同，不建议进入虚拟机直接删除或截断 Docker 管理的日志文件。
+
+如果使用 `json-file`，且未配置大小限制，日志可能一直增长。其他日志驱动可能有自己的轮转机制，应以实际配置为准。
+
+## 二、查看日志不会清理日志
+
+```bash
+# 最近 100 行
+docker logs --tail 100 milvus-standalone
+
+# 最近一小时
+docker logs --since 1h milvus-standalone
+
+# 持续查看新日志，Control + C 退出查看
+docker logs --tail 100 -f milvus-standalone
+```
+
+这些选项仅限制显示范围，不删除磁盘上的日志。停止或重启容器也不会自动清空已有日志。
+
+## 三、推荐配置自动轮转
+
+打开安装脚本，在创建 Milvus 容器的 `sudo docker run -d` 参数中加入：
+
+```bash
+--log-driver json-file \
+--log-opt max-size=10m \
+--log-opt max-file=3 \
+```
+
+对应片段示例：
+
+```bash
+sudo docker run -d \
+    --name milvus-standalone \
+    --log-driver json-file \
+    --log-opt max-size=10m \
+    --log-opt max-file=3 \
+    --security-opt seccomp:unconfined \
+```
+
+继续保留脚本后面的其他参数。注意要修改创建 `milvus-standalone` 的命令，不是脚本中用于准备数据目录的临时容器命令。
+
+含义：每个日志文件最大约 10 MB，最多保留 3 个文件，旧文件自动淘汰。此容器的 Docker 日志占用大致控制在 30 MB 左右，并非严格的总磁盘配额，也不限制数据库数据或应用文件日志。
+
+这些参数在创建容器时生效。已有容器仅停止、启动或重启，不能应用新的日志配置。
+
+## 四、清理已有 Milvus 日志并应用轮转
+
+以下操作会短暂中断 Milvus，并删除旧容器的 Docker 日志。需要保留排错信息时，先导出日志到 Mac 文件；导出文件本身也会占用空间：
+
+```bash
+docker logs --timestamps milvus-standalone > ~/docker/milvus/milvus-before-clean.log 2>&1
+```
+
+### 1. 确认数据库数据已经挂载到 Mac
+
+```bash
+docker inspect --format '{{json .Mounts}}' milvus-standalone
+docker inspect --format '{{.Config.Image}}' milvus-standalone
+```
+
+确认挂载信息中 `Type` 为 `bind`，`Destination` 为 `/var/lib/milvus`，`Source` 指向原来的 Mac 数据目录，例如 `/Users/xiaotao/docker/milvus/volumes/milvus`。同时记录原镜像版本，重建时保持不变，避免清理日志时顺带升级数据库。
+
+如果数据只在容器可写层、挂载路径不符，或无法确认存储方式，不要直接删除容器，应先确定数据位置和备份方式。
+
+### 2. 修改脚本，再删除并重建容器
+
+先按上一节给脚本加入轮转参数，确认镜像版本与原容器一致，然后执行：
+
+```bash
+docker stop milvus-standalone
+docker rm milvus-standalone
+
+cd ~/docker/milvus
+bash standalone_embed.sh start
+```
+
+`docker rm` 删除旧容器及其 Docker 管理的本地日志；已确认的 Mac 绑定目录会保留。使用原安装目录重建，让新容器重新挂载原数据。
+
+如果此前镜像下载失败、容器还没创建，只需修改脚本后启动，不用执行停止和删除。可用 `docker ps -a --filter name=milvus-standalone` 查看是否存在容器。
+
+### 3. 验证轮转与服务状态
+
+```bash
+docker inspect --format '{{json .HostConfig.LogConfig}}' milvus-standalone
+docker ps --filter name=milvus-standalone
+curl -f http://localhost:9091/healthz
+```
+
+日志配置应包含 `json-file`、`max-size` 为 `10m`、`max-file` 为 `3`。健康检查通过后，还应通过应用确认原有集合和数据可访问。
+
+## 五、不要混用的清理操作
+
+| 操作 | 作用与注意事项 |
+| --- | --- |
+| `docker stop` / `docker restart` | 管理运行状态，保留数据和已有日志 |
+| `docker rm` | 删除容器及 Docker 管理的本地日志；操作前确认数据库存储挂载 |
+| `bash standalone_embed.sh delete` | 会删除容器、数据目录和配置，不是普通日志清理 |
+| 删除 `~/docker/milvus/volumes` | 会删除持久化数据库数据 |
+| `docker system prune` | 清理未使用的 Docker 资源，不会清理运行中容器日志，可能删除其他停止的容器 |
+| `docker system df` | 查看 Docker 资源磁盘占用，不执行清理，也不能代替日志大小检查 |
+
+清理后 Docker Desktop 在 Mac 上的虚拟磁盘文件不一定立刻缩小，不能只根据该文件大小判断日志是否清理成功。
+
+日常优先在创建容器时设置自动轮转，避免反复手动重建。相关笔记：[Mac 安装 Milvus 与常用命令](/study/python-db/milvus-mac)。

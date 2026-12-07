@@ -1,0 +1,80 @@
+---
+title: "JVM 内存区域与堆内存溢出示例"
+description: "内存区域图、OOM 示例、MAT 和 IDEA 堆分析入门"
+---
+
+记录日期：2026 年 10 月 22 日。
+
+## JVM 内存区域
+
+![JVM 运行时内存区域图](/images/study/jvm/runtime-memory-areas.png)
+
+本图讲的是 JVM 运行时数据区。Java 内存模型（JMM）是另一组概念，用于描述线程间的可见性、有序性和 happens-before 规则。
+
+## 堆内存溢出示例
+
+源码：HeapOomDemo.java。代码不断分配 1MB 的数组，并用 List 保留强引用，GC 无法回收这些数组，最终耗尽有限的堆。
+
+在本目录的根目录运行（需要 JDK 11+ 的单文件源码启动）：
+
+```bash
+java -Xms32m -Xmx32m -XX:+UseSerialGC 学习笔记/JVM/示例/HeapOomDemo.java
+```
+
+预期异常：`java.lang.OutOfMemoryError: Java heap space`。数组数量不固定，堆里还有 JVM 和程序的其他对象。
+
+如需同时保留堆转储和 GC 日志，先创建日志目录，再运行（以下日志语法适用于 JDK 9+）：
+
+```bash
+mkdir -p /tmp/jvm-oom-demo
+java -Xms32m -Xmx32m -XX:+UseSerialGC \
+  -XX:+HeapDumpOnOutOfMemoryError \
+  -XX:HeapDumpPath=/tmp/jvm-oom-demo \
+  '-Xlog:gc*:file=/tmp/jvm-oom-demo/gc.log:time,uptime,level,tags' \
+  学习笔记/JVM/示例/HeapOomDemo.java
+```
+
+可以用 Eclipse MAT 打开生成的 hprof 文件，沿引用链观察 ArrayList 对 byte[] 的保留关系。本例是故意保留对象造成的堆耗尽，不代表所有 OOM 都是内存泄漏，也不代表所有回收器都会先出现频繁 Full GC。
+
+JDK 8 需先用 javac 编译源码，再用 java 配合类路径执行；GC 日志需改用 JDK 8 的 PrintGCDetails / Xloggc 参数。
+
+
+## MAT
+
+**MAT = Memory Analyzer Tool**
+
+Eclipse开源的 Java 堆内存离线分析工具，专门用来分析.hprof堆快照（heap dump），定位内存泄露、OOM、内存占用过高、线上排障高频工具。
+
+### 一句话原理
+
+程序 OOM 或者手动导出堆快照（hprof），MAT 加载这个快照，分析里面的所有对象、引用链，找出哪些对象该被 GC 却被引用住、占用了大量内存。
+
+### 怎么拿到hprof文件
+
+- JVM 参数：-XX: +HeapDumpOnOutOfMemoryError， OOM 自动生成
+- 命令：jmap -dump:format=b,file=xxx.hprof pid 手动 dump
+
+### 如何判断是否发送内存溢出？
+
+1. 线上`java.lang.OutOfMemoryError:Java heap space`
+2. 服务越跑内存越高，重启就好（典型的内存泄露：集合没清理、静态集合无限 add、线程池持有对象）
+3. 缓存滥用、大对象堆积排查
+
+### 几个核心视图
+
+1. Leak Suspects（泄露疑点报告）：首选，MAT 自动帮你猜测最可能的内存泄露点，新人优先看这个。
+2. HIstogram 直方图：按类统计实例数量、钱堆大小，看哪个类对象特别多。
+	- Shallow Heap（浅堆）：对象本身占用的内存，不含它引用的对象
+	- Retailed Heap（深堆）：把这个对象回收后，能一起释放的总内存
+3.  Dominator Tree 支配树：按深堆排序，找“大对象”，删掉它就能释放一大片内存
+4. Path To GC Roots：最核心，看对象为什么 GC 不掉，从对象一路追到 GC 根引用链，找到是谁持有它不放
+
+## 使用idea查看hprof文件
+
+![IDEA 堆文件分析截图](/images/study/jvm/idea-heap-analysis.png)
+
+左侧栏显示 class 占了多少内存，右侧显示具体的类，Shallow 表示类占用了多少字节，Retained表示类还有其引用的对象一共占用了多少内存。
+
+
+
+

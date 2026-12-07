@@ -1,0 +1,410 @@
+---
+title: "Mac 上 Python 的安装位置与版本管理"
+description: "pyenv、Python 路径、版本切换与升级"
+---
+
+记录日期：2026 年 10 月 15 日。
+
+适用范围：Mac 上 Python 装在哪、为什么会装出好几个、怎么切换和升级。本文以本机实际情况为准，所有路径和版本号都是在本机执行命令验证过的，不是通用教程的照抄。
+
+## 一、结论速查
+
+本机现在有两个版本的 Python，装在两个互不相干的地方：
+
+| 谁在用 | 版本 | 装在哪 | 怎么调用 |
+| --- | --- | --- | --- |
+| Apple 和 Homebrew（git、clang、make） | 3.9.6 | `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/` | 脚本里写 `#!/usr/bin/xcrun python3` |
+| 自己用（学习代码、FastAPI 项目） | 3.13.12 | `/Users/xiaotao/.pyenv/versions/3.13.12/` | 终端敲 `python3`，或 `.venv/bin/python` |
+
+项目实际使用的是虚拟环境，它借用 3.13.12，但包单独存放：
+
+| 用途 | 路径 | 大小 |
+| --- | --- | --- |
+| 项目虚拟环境（日常用） | `/Users/xiaotao/Dev/Projects/Python/.venv/` | 43 个包 |
+| 旧的 3.9 环境（回退备用） | `/Users/xiaotao/Dev/Projects/Python/.venv39/` | 159 MB |
+| 旧环境包清单 | `/Users/xiaotao/Dev/Projects/Python/requirements-frozen-3.9.txt` | — |
+
+一句话：**`python3` 是 3.13.12，`/usr/bin/python3` 是 3.9.6。** 看到文档里写 `/usr/bin/python3` 时，那指的是 3.9。
+
+完整迁移过程另有一份文档：`/Users/xiaotao/Dev/Projects/Python/PYTHON_3.13_UPGRADE.md`。
+
+## 二、Mac 有没有「自带」的 Python
+
+**没有。** 这是最容易被误解的一点。
+
+大家以为的「系统自带 Python」，实际上是**安装 Xcode 命令行工具时顺带带进来的**。命令行工具是一个可选的独立安装包，不是 macOS 的一部分。
+
+在本机验证：
+
+```bash
+# 1. 系统框架里没有 Python
+ls /System/Library/Frameworks/ | grep -i python
+#    无输出
+
+# 2. 系统安装包记录里没有任何 Python
+pkgutil --pkgs | grep -i python
+#    无输出
+
+# 3. /usr/bin/python3 自己承认真身在命令行工具里
+/usr/bin/python3 -c "import sys; print(sys.prefix)"
+#    /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9
+
+# 4. 指向命令行工具
+xcode-select -p
+#    /Library/Developer/CommandLineTools
+```
+
+`/usr/bin/python3` 只是一个转发壳。如果机器上没装命令行工具，敲它会弹出「需要安装开发者工具」的提示，而不是给你一个 Python。
+
+### 本机命令行工具是怎么来的
+
+本机是 2026 年 1 月 25 日装 Homebrew 时被自动触发的。查系统安装日志：
+
+```bash
+grep -i "Command Line Tools" /var/log/install.log
+```
+
+日志显示当天 17:45 有脚本执行了 `softwareupdate -l` 和 `sudo softwareupdate -i`，17:45:37 系统开始下载命令行工具，17:49 装完。
+
+原因很直接：**Homebrew 需要编译器和 git，而 macOS 上只有命令行工具提供这两样。** 所以每个装 Homebrew 的人都会莫名其妙多出一份 Python，而且通常毫不知情。
+
+### 按人群分，机器上有几个 Python
+
+| 什么人 | 有几个可用的 Python |
+| --- | --- |
+| 普通用户 | 0 个（`/usr/bin/python3` 只是个壳） |
+| 装过开发工具或 Homebrew 的人 | 1 个（命令行工具那份 3.9.6，大多不知道它存在） |
+| 写 Python 的人 | 1 + N 个，这是常态 |
+
+所以「有两个 Python」不是异常，**是开发机的正常状态**。有些机器上更多：命令行工具的 3.9.6、Homebrew 的 `python@3.11`/`@3.12`（被别的工具依赖而装上）、pyenv 里好几个版本、conda 的几个环境，加起来七八个都正常。
+
+## 三、为什么必须自己装一份
+
+命令行工具那份 **锁死在 3.9.6，而且升不动**：
+
+- 它跟着命令行工具包走，Apple 只维护 3.9.x 这条线
+- 不能替换成新版本：它是系统级安装包的一部分，签名、权限、目录结构由 Apple 定死
+- 也不能删：Homebrew 依赖命令行工具才能运行，`git`、`clang`、`make` 也全部来自它
+
+Apple 在这个版本上停留了很久——Xcode 13（2021 年）时代带的就是 3.9.6，到现在本机装的命令行工具 26.2，还是 3.9.6。
+
+**结论：不是替换，而是并存。** 旧的原封不动继续给 Apple 和 Homebrew 用，新的装在旁边给自己用。两者的唯一交叠是 PATH 顺序，其他毫无关系。
+
+## 四、本机的安装方式：pyenv
+
+选 pyenv 的理由：需要**精确锁定 3.13.12** 这个补丁版本，而 Homebrew 的 `python@3.13` 只提供当前最新（3.13.16），不能指定补丁版。
+
+### 装了什么
+
+```bash
+brew install pyenv openssl@3 readline sqlite3 xz zlib
+pyenv install 3.13.12
+```
+
+| 包 | 版本 | 作用 |
+| --- | --- | --- |
+| pyenv | 2.8.10 | 版本管理器本体 |
+| openssl@3 | 3.5.9 | **必须**，否则编译出的 Python 没有 `ssl` 模块，pip 连 HTTPS 都用不了 |
+| readline | 8.3.6 | 交互式终端的行编辑 |
+| sqlite3 / xz / zlib | 3.54.0 / 5.8.4 / 1.3.2 | 标准库模块的依赖 |
+
+### pyenv 把程序和数据分开放
+
+这是 Homebrew 版 pyenv 的特点，理解这个才不会对目录感到困惑：
+
+| | 位置 | 谁管 |
+| --- | --- | --- |
+| **程序本体** | `/opt/homebrew/Cellar/pyenv/2.8.10/` | Homebrew |
+| **Python 解释器** | `~/.pyenv/versions/3.13.12/` | pyenv |
+| **转发脚本** | `~/.pyenv/shims/` | pyenv |
+| **当前版本记录** | `~/.pyenv/version` | pyenv |
+
+`brew upgrade pyenv` 升级的是程序本体，`~/.pyenv/` 里的 Python 一个都不会动；想升 Python 要 `pyenv install`。反过来 `brew uninstall pyenv` 之后 `~/.pyenv/` 会整个留下。
+
+注意 `~/.pyenv/bin` **不存在**——那是 pyenv 官方安装脚本（`curl pyenv.run | bash`）的布局。本机走的是 Homebrew 路线，所以 `.zshrc` 里那行 `[[ -d $PYENV_ROOT/bin ]] && export PATH=...` 实际是空转的，写了目录判断所以不会报错。`pyenv` 命令本身由 `/opt/homebrew/bin` 提供。
+
+### `~/.pyenv` 里有什么
+
+```
+~/.pyenv/
+├── versions/    真正的解释器。现在只有 3.13.12/ 一个，252 MB
+├── shims/       16 个转发脚本，64 KB
+└── version      8 字节的文本文件，内容就是 "3.13.12\n"
+```
+
+最后那个 `version` 文件值得记住：**「当前全局版本是哪个」这件事，全部依据就是这 8 个字节**。`pyenv global 3.13.12` 干的事就是改写这个文件。
+
+判断一个目录是不是「一套完整的 Python 安装」，看有没有标准库：
+
+```bash
+ls ~/.pyenv/versions/3.13.12/
+#    bin  include  lib  share
+ls ~/.pyenv/versions/3.13.12/lib/python3.13/ | wc -l
+#    193                        ← 193 个标准库文件
+du -sh ~/.pyenv/versions/3.13.12
+#    252M
+```
+
+### shell 配置
+
+`~/.zshrc` 里加的三行（外加一条注释）：
+
+```bash
+# pyenv —— 管理多个 Python 版本
+# shims 会插到 PATH 最前面，所以终端里的 python3 由 pyenv global 决定
+export PYENV_ROOT="$HOME/.pyenv"
+[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
+eval "$(pyenv init - zsh)"
+
+pyenv global 3.13.12
+```
+
+改动前的 `.zshrc` 备份在 `~/.zshrc.bak-20261015`。
+
+**验证配置是否生效，必须用登录 + 交互的 shell**：
+
+```bash
+zsh -l -i -c 'python3 --version'
+```
+
+只写 `-l -c` 会测出错误结果——`.zshrc` 只被**交互式** shell 读取，`-c` 是非交互的。这个坑我踩过，一度误判成配置失败。
+
+## 五、敲 `python3` 之后到底发生了什么
+
+PATH 命中的不是 Python，是一层层转发。完整链条：
+
+```
+你敲 python3
+    │ PATH 从上往下找，命中第一个叫 python3 的文件
+    ▼
+~/.pyenv/shims/python3                        303 字节，bash 脚本
+    │ 脚本最后一行: exec pyenv exec python3 "$@"
+    ▼
+/opt/homebrew/opt/pyenv/bin/pyenv             转发器，读 ~/.pyenv/version 挑版本
+    │
+    ▼
+~/.pyenv/versions/3.13.12/bin/python3         软链接 -> python3.13
+    │
+    ▼
+~/.pyenv/versions/3.13.12/bin/python3.13      33,816 字节，真正的解释器
+```
+
+### shims 是什么
+
+16 个文件，每个都是 303 字节的 bash 脚本：
+
+```
+idle  idle3  idle3.13  pip  pip3  pip3.13  pydoc  pydoc3  pydoc3.13
+python  python-config  python3  python3-config  python3.13  python3.13-config  python3.13-gdb.py
+```
+
+它们是**普通文件，不是软链接**（`ls -l` 第一列是 `-` 不是 `l`），16 个内容完全一样。靠第一行的 `program="${0##*/}"` 从自己的文件名认出自己是谁，再转发对应的命令。
+
+只有两三个日常真正用得上（`python3`、`pip3`），其余是 pyenv 按「你装的版本提供了哪些命令」自动生成的，每个 303 字节，删了下次开终端也会长回来，不用管。
+
+**每次开新终端都会执行一次 `pyenv rehash`**（`eval "$(pyenv init - zsh)"` 展开后的第 9 行），重建 shims 里那 16 个脚本，但内容没变的文件不会被重写。
+
+### 版本决定的三层优先级
+
+从上往下，第一个命中的生效：
+
+| 优先级 | 来源 | 本机情况 |
+| --- | --- | --- |
+| 1 | `PYENV_VERSION` 环境变量 | 平时没设 |
+| 2 | 当前目录（及向上）的 `.python-version` | 项目里没有这个文件 |
+| 3 | `~/.pyenv/version` | 生效的就是这层，内容 3.13.12 |
+
+第 1 层可以用来临时切换，不改任何文件：
+
+```bash
+PYENV_VERSION=system python3 --version     # Python 3.9.6
+python3 --version                          # Python 3.13.12
+```
+
+想调试转发过程，加 `PYENV_DEBUG=1` 会把每一步打出来。
+
+### `where`、`which` 和 `type` 的区别
+
+zsh 里这三个都是内置命令，不是独立程序（Windows 的 `where.exe` 是另一回事）：
+
+| 命令 | 等价于 | 行为 |
+| --- | --- | --- |
+| `which x` | `whence -c x` | 只给最高优先级的那个 |
+| `where x` | `whence -ca x` | **全部**列出，别名和 PATH 里的实体都报 |
+| `type x` | — | 告诉你 x 是别名、函数、内置还是外部文件 |
+
+本机实测：
+
+```
+$ where python
+python: aliased to python3                      ← 别名，优先级最高
+/Users/xiaotao/.pyenv/shims/python              ← PATH 里的实体
+
+$ which python
+python: aliased to python3                      ← 别名把 PATH 里的同名文件遮住了
+```
+
+`where python3` 会列两条（shims + `/usr/bin/python3`），`where python` 只有一条，因为 macOS 没有 `/usr/bin/python`——Apple 从 macOS 12.3 起把 Python 2.7 那个路径删了。
+
+## 六、日常使用约定
+
+### 装包永远用这两种写法之一
+
+```bash
+.venv/bin/python -m pip install xxx        # 推荐，不依赖激活状态
+```
+
+或先激活再装：
+
+```bash
+source .venv/bin/activate
+pip install xxx
+```
+
+### 为什么不能用裸 `pip install`
+
+`~/.zshrc` 里有 `alias pip=pip3`。在没激活 venv 的终端里敲 `pip install`，会用到 pyenv 全局那个 3.13.12，装进 `~/.pyenv/versions/3.13.12/lib/python3.13/site-packages`，项目里根本 import 不到。
+
+**本机已经踩过一次同类坑**：2026 年 5 月装的 `python-pptx`、`pillow`、`lxml` 落在了 `~/Library/Python/3.9/`（当时只有命令行工具的 Python，它的用户级目录），项目里同样 import 不到。
+
+**建议把 `alias pip=pip3` 从 `.zshrc` 删掉**——它让人看不出自己在用哪个 pip，是隐患。`alias python=python3` 现在则是多余的（pyenv 自己也提供了 `python` 命令，删掉别名一样是 3.13.12），留着无害。
+
+### 关键命令速查
+
+| 需求 | 命令 |
+| --- | --- |
+| 看终端 `python3` 是哪个 | `which -a python3` |
+| 看 pyenv 当前版本 | `pyenv version` |
+| 看 pyenv 装了哪些版本 | `pyenv versions` |
+| 看某命令转发给谁 | `pyenv which python3` |
+| 看所有可用版本（本地清单，不联网） | `pyenv install --list` |
+| 切全局版本 | `pyenv global 3.13.12` |
+| 只在当前目录切版本 | `pyenv local 3.13.12`（会生成 `.python-version`） |
+| 临时切一次 | `PYENV_VERSION=system python3 ...` |
+| 看虚拟环境绑的解释器 | `.venv/bin/python -c "import sys; print(sys.base_prefix)"` |
+| 重建 shims | `pyenv rehash` |
+
+## 七、以后怎么升级
+
+能升级这件事本身就是装 pyenv 的价值——命令行工具那份是永远升不动的。
+
+### 三层分开看
+
+| 层 | 怎么更新 | 当前状态 |
+| --- | --- | --- |
+| pyenv 程序 | `brew upgrade pyenv` | 2.8.10，已是最新 |
+| Python 解释器 | `pyenv install <新版>` + `pyenv global <新版>` | 3.13.12，可升 3.13.16 或 3.14.x |
+| venv 里的包 | `.venv/bin/python -m pip install --upgrade <包>` | 43 个，随时可升 |
+
+`pyenv install --list` 显示目前可选的（本地清单，不联网）：`3.13.16`、`3.14.0` 到 `3.14.8`。带 `t` 后缀的（如 `3.13.16t`）是 **free-threaded 构建**，禁用 GIL 的实验性版本（PEP 703），除非专门要试无 GIL，否则装不带 t 的。
+
+### 关键：venv 是被写死绑定的
+
+```
+.venv/bin/python3.13 -> /Users/xiaotao/.pyenv/versions/3.13.12/bin/python3.13
+```
+
+**绝对路径，写死的。** 装 3.13.16 会新建 `~/.pyenv/versions/3.13.16/`，但 venv 这个链接还指着 3.13.12。所以换版本之后 venv 必须处理，否则会断。
+
+### 两种升级，代价差很多
+
+**补丁更新（3.13.12 → 3.13.16）— 便宜**
+
+同一个 3.13 系列，`lib/python3.13/site-packages` 目录名不变，cp313 的二进制 wheel 依然有效，所以包不用重装，只要把 venv 重新指向新解释器：
+
+```bash
+pyenv install 3.13.16
+pyenv global 3.13.16
+cd /Users/xiaotao/Dev/Projects/Python
+~/.pyenv/versions/3.13.16/bin/python3.13 -m venv --upgrade .venv
+```
+
+`--upgrade` 更新 venv 里指向解释器的软链接和 `pyvenv.cfg`，但保留已装的包。**这条命令本次未实测**，真要用之前先验证。
+
+**小版本更新（3.13 → 3.14）— 贵**
+
+- `site-packages` 目录名从 `python3.13` 变成 `python3.14`
+- cp313 的二进制 wheel **全部作废**，numpy、pandas、pydantic-core、grpcio、orjson 这些带编译的都要重下 cp314 版
+- venv 必须重建，包必须重装
+- 新版 Python 的 wheel 支持通常滞后几周
+
+### 升级的心态
+
+装了新版**旧的不会自动消失**。`pyenv install 3.13.16` 之后 3.13.12 仍在 `~/.pyenv/versions/` 里待着，不满意就 `pyenv global 3.13.12` 切回去，彻底不要了就 `pyenv uninstall 3.13.16`。不会静默地换掉你的环境。
+
+## 八、常见疑问
+
+### 机器上有两个 Python，会不会冲突
+
+不会。它们在完全不同的位置、服务完全不同的对象：命令行工具那份是 Apple 的私有工具（给 git/clang 用），pyenv 那份是自己的。唯一交叠是 PATH 顺序。
+
+### 为什么有两个 openssl
+
+`brew deps pyenv` 显示 pyenv 自己依赖 **`openssl@4`**，而另外装的 `openssl@3` 是给编译 Python 用的。所以机器上有两个 openssl keg，属于正常。已实测 pip 走 HTTPS 正常、`ssl` 模块加载的是 OpenSSL 3.5.9。
+
+### `which python3` 打出的路径就是安装位置吗
+
+不是。PATH 只回答「第一个叫这个名字的东西在哪」，不回答「它装在哪」。`which python3` 给出的是 shims 里的转发脚本（303 字节），不是解释器。真正的位置用上表里 `sys.base_prefix` 那条命令看。
+
+### 卸载会怎样
+
+`brew uninstall pyenv` 只删程序本体，`~/.pyenv/` 整个留下但 PATH 里的 shims 没人管了，`python3` 会掉回 `/usr/bin/python3`（3.9.6）。想彻底恢复就把 `~/.zshrc` 里那几行也删掉。
+
+## 九、其他安装方式对比
+
+pyenv 只是其中一条路，本机选它是因为要精确的 3.13.12。
+
+| 方式 | 能拿到什么 | 装到哪 |
+| --- | --- | --- |
+| Homebrew `brew install python@3.13` | 3.13.16，**不能指定补丁版**，最省事 | `/opt/homebrew` |
+| python.org 官方安装包 | 精确版本，双击安装 | `/Library/Frameworks/` |
+| **pyenv（本机方案）** | 精确到补丁版，多版本共存 | `~/.pyenv/` |
+| conda / miniforge | 整套环境，自带所有依赖，也能装 cuda/ffmpeg 等非 Python 包 | `~/miniconda3/` |
+| uv | `uv python install 3.13.12`，速度最快 | `~/.local/share/uv/` |
+| mise / asdf | 版本管理器顺便管 Python | 各自目录 |
+
+不挑补丁版本的话，`brew install python@3.13` 比 pyenv 简单得多，是一条可用的退路。
+
+conda 的区别在于模型不同：**pyenv 管「版本」，conda 管「环境」**。conda 每个环境自带一份完整的 Python 和 C 依赖（openssl、sqlite 都自带，不用系统的），好处是完全自包含，代价是每个环境几百 MB。本机目前没装 conda。
+
+## 十、回退与清理
+
+### 回退到 3.9
+
+```bash
+pyenv global system
+# 编辑 ~/.zshrc 删掉 pyenv 那几行，或 cp ~/.zshrc.bak-20261015 ~/.zshrc
+cd /Users/xiaotao/Dev/Projects/Python
+rm -rf .venv && mv .venv39 .venv
+```
+
+**注意顺序**：venv 不可重定位，`.venv39/bin/pip` 的第一行 shebang 还写死着 `.venv/bin/python`，改名状态下跑它会装到**新**的 3.13 环境里。必须先改回 `.venv` 再用里面的 pip。
+
+### 什么时候可以清理
+
+| 内容 | 大小 | 什么时候删 |
+| --- | --- | --- |
+| `.venv39/` | 159 MB | 新环境跑顺一两个月后，`rm -rf .venv39` |
+| `~/.zshrc.bak-20261015` | 4 KB | 确定不回退了就删 |
+| `~/Library/Python/3.9/` | — | 2026 年 5 月装错地方的那批包（python-pptx、pillow、lxml、xlsxwriter），随时可删 |
+
+缓存不是垃圾，删了只是下次变慢：
+
+```bash
+pip cache purge        # 清 pip 缓存，本机约 98 MB
+brew cleanup           # 清 brew 陈旧数据
+```
+
+### 清理的判断标准
+
+- **能靠一条命令重新生成的 → 缓存**，可清可不清
+- **能靠备份恢复的 → 安全网**，有明确的删除时机
+- **两者都不是、又没人会读的 → 垃圾**，该清就清
+
+迁移过程中产生的垃圾只有一处：`pyenv install` 编译 Python 时留在 `$TMPDIR` 里的日志（本机约 1 MB），已在 2026-10-15 清理。其余都在 `/tmp` 和系统临时目录，重启会清。
+
+## 相关笔记
+
+- 完整迁移操作记录：`/Users/xiaotao/Dev/Projects/Python/PYTHON_3.13_UPGRADE.md`
+- 项目内的编码约定：`/Users/xiaotao/Dev/Projects/Python/CLAUDE.md`
+- Docker 相关：见 [Docker 日志清理与自动轮转](/study/web-deploy/docker-log-rotation)、[Mac 安装 Milvus 与常用命令](/study/python-db/milvus-mac)

@@ -1,0 +1,408 @@
+---
+title: "CPU 飙升：快速定位与处理"
+description: "定位步骤、us/sy 区分、常见根因、止损、面试回答与追问"
+---
+
+记录日期：2026 年 10 月 27 日。适用范围：Linux 线上的 Java 进程（JDK 8/17）。命令以 Linux 为准，文末附 macOS 本地练习说明。本文为学习资料，示例代码用于练习，不是个人商业项目经历。
+
+## 1. 先建立判断框架
+
+CPU 飙升不是一个问题，而是一类症状。动手之前先问三个问题：
+
+1. 是整机 CPU 高，还是某个进程高？—— 决定看系统还是看应用。
+2. 是进程里的哪个线程高？—— Java 进程常有几百上千个线程，必须落到线程级。
+3. 是业务代码在算（us 高）、系统调用/调度多（sy 高），还是 GC 在烧 CPU？
+
+### 关键指标
+
+| 指标 | 含义 | 什么时候重要 |
+| --- | --- | --- |
+| `%us` 用户态 CPU | 业务代码、GC 线程、JIT 编译线程 | 最常见，先看它 |
+| `%sy` 内核态 CPU | 系统调用、进程/线程调度、锁的 futex 唤醒 | sy 明显偏高说明系统调用或上下文切换多 |
+| `%wa` IO 等待 | CPU 空闲等磁盘/网络 | 高说明瓶颈在 IO，不是 CPU 忙 |
+| `%si` 软中断 | 网络包处理 | 网络流量大或网卡中断集中时高 |
+| `%st` 被偷走 | 虚拟机宿主机超卖 | 自己的进程没问题，是宿主机资源被抢 |
+| `load average` | 可运行 + 不可中断（D 状态）任务数 | **load 高不等于 CPU 忙**，IO 卡住也会推高 load |
+| `cs` 上下文切换 | 每秒线程切换次数 | 频繁创建线程、锁竞争时会飙升 |
+
+### 三个常见误判
+
+- **死锁不会导致 CPU 飙升**。死锁的表现是线程卡住、吞吐下降、CPU 反而不高，用 `jstack` 看 `BLOCKED` 和 deadlock 提示，别和 CPU 热点混为一谈。
+- **iowait 高不是 CPU 忙**。`top` 里 `%wa` 高、`%us` 低，说明 CPU 在等 IO，方向应该转到磁盘/网络。
+- **容器里看 top 不准**。容器内看到的可能是宿主机整机 CPU；容器被 cgroup 限流时，宿主 CPU 也不高，但应用 RT 会抖。要用 `docker stats` 或 cgroup 指标确认。
+
+## 2. 定位步骤（Linux 线上）
+
+### 第一步：确认影响面（约 30 秒）
+
+看监控：QPS、RT、错误率有没有变化；是单机还是集群；最近有没有发布、配置变更、定时任务。
+
+这一步决定后面的止损方式，也决定"CPU 高但业务正常"要不要立即动手——如果 RT 和错误率都没变化，可能是监控 agent、JIT 编译或 GC 空转，可以边走流程边观察。
+
+### 为什么 CPU 高但 RT 和错误率正常
+
+- **RT 只衡量请求的端到端耗时**。GC 线程、JIT 编译线程、监控 agent 的 CPU 消耗发生在后台，不直接在请求的关键路径上；多核机器上它们用空闲核，请求线程仍有算力，只有 CPU 饱和到请求线程排队时 RT 才会明显恶化。
+- **现代 GC 大部分阶段是并发的**。G1 的并发标记、ZGC/Shenandoah 的并发回收都能和业务线程同时跑，STW 停顿可能只有几毫秒，落在 p99 预算内；"GC 空转"指 GC 反复运行但回收效果有限（分配速率高、并发周期频繁触发），如果堆大、停顿短，RT 仍可能正常。
+- **JIT 编译发生在方法变热时**。C1/C2 是独立编译线程，编译在后台完成；启动期流量低、或编译的是非核心路径时，对在线请求影响很小。
+- **监控口径会掩盖问题**。平均 RT 正常不代表 p99/p999 正常；错误率只有超时或异常才上升；5 分钟聚合会把几十秒的尖峰抹平。CPU 高但业务正常，往往是"还有余量"而不是"没有代价"。
+- 所以这是**观察项，不是忽略项**：查 GC 日志、JFR 和火焰图确认 CPU 到底花在哪；如果 GC 占比持续上升或 JIT 编译量异常，说明内存压力或动态代码生成正在积累，迟早会传导到 RT。
+
+### 第二步：找到进程
+
+```bash
+top -c            # 进入后按 P 按 CPU 排序
+ps -ef | grep java
+jps -l            # 只列 Java 进程，带主类或 jar 路径
+```
+
+记下高 CPU 的 PID。如果是集群，先在监控上确认是不是同一台机器反复出问题。
+
+### 第三步：找到线程
+
+```bash
+top -Hp <pid>     # 只显示该进程的线程，按 P 排序，TID 是十进制
+# 或者
+ps -mp <pid> -o THREAD,tid,time | sort -k2 -rn | head
+# 或者按线程统计用户态/内核态
+pidstat -u -t -p <pid> 1
+```
+
+`pidstat -t` 能直接区分每个线程的 `%usr` 和 `%system`，比 `top -Hp` 多一个判断维度。
+
+### 第四步：线程号转十六进制，用 jstack 采样
+
+`jstack` 输出里的 `nid` 是十六进制的线程 ID，需要转换：
+
+```bash
+printf '0x%x\n' <tid>              # 例如 12345 → 0x3039
+jstack <pid> > /tmp/jstack1.txt
+grep -A 30 'nid=0x3039' /tmp/jstack1.txt
+```
+
+**线上不需要事先知道线程名。** 线索来自 `top -Hp` 输出的 TID：操作系统告诉你哪个线程在消耗 CPU，`jstack` 只负责给出这个线程当时的栈。`jstack` 本身不统计 CPU 占用，单看一份 dump 无法判断谁最忙；谁热是由 `top -Hp`、`pidstat -t`、JFR 决定的。线程名是查完栈之后才知道的副产品，主要用来判断线程类别（`http-nio-8080-exec-3` 是业务线程，`GC Thread#0` 是 GC 线程）。
+
+练习里按 `cpu-spin` 线程名搜，是因为这个线程是我们自己命名的；线上线程名大多由框架生成，不能靠猜。
+
+JDK 9+ 的 `jstack` 线程头还带 `cpu=` 累计 CPU 时间和 `elapsed=`，可以拿同一份 dump 里的 `cpu=` 粗排；但主路径仍然是 `top -Hp` 找 TID，再按 `nid` 反查。
+
+#### jstack 输出到底显示了什么
+
+`jstack` 做的是 thread dump：把 JVM 里所有线程的调用栈抓成一个快照。一个线程对应一段：
+
+```text
+"cpu-spin-0" #20 [27395] prio=5 os_prio=31 cpu=2319.08ms elapsed=2.32s
+    tid=0x0000000836dc6a00 nid=27395 runnable [0x000000017025a000]
+   java.lang.Thread.State: RUNNABLE
+        at CpuSpikeDemo.spin(CpuSpikeDemo.java:35)
+        at CpuSpikeDemo$$Lambda/0x0000007001000a08.run(Unknown Source)
+        at java.lang.Thread.runWith(java.base@21.0.12.1/Thread.java:1596)
+        at java.lang.Thread.run(java.base@21.0.12.1/Thread.java:1583)
+```
+
+| 片段 | 含义 |
+| --- | --- |
+| `"cpu-spin-0"` | 线程名，由创建线程时指定，业务线程名常由框架生成 |
+| `#20` | JVM 内部线程序号，重启后会变，不能当稳定 ID |
+| `tid=0x...` | JVM 内部线程 ID |
+| `nid=27395` | 操作系统线程 ID；Linux 上通常是十六进制（`nid=0x6b03`），macOS 上可能直接是十进制 |
+| `prio` / `os_prio` / `daemon` | Java 优先级、OS 优先级、是否守护线程 |
+| `cpu=` / `elapsed=` | JDK 9+ 才有：该线程累计消耗的 CPU 时间和存活时间 |
+| `runnable` / `in Object.wait()` | JVM 线程状态摘要 |
+| `java.lang.Thread.State` | Java 层状态：`RUNNABLE`、`BLOCKED`、`WAITING`、`TIMED_WAITING` |
+| `at 类.方法(文件:行号)` | 栈帧，从当前执行点往下是调用者；行号来自字节码行号表，JIT 后可能不精确 |
+
+它回答的问题是：**每个线程此刻执行到哪、在等什么锁、有没有死锁**。典型用途：
+
+- 死锁：`jstack -l <pid>` 会输出 `Found one Java-level deadlock` 并给出互相等待的线程和锁。
+- 卡顿：大量线程停在同一个 `BLOCKED` 或 `WAITING` 位置，说明锁竞争或下游依赖慢。
+- 热点：配合 `top -Hp` 的 TID 找到对应栈，看它到底在执行哪段代码。
+- 线程泄漏：统计线程数量和状态分布，看某个池的线程是否持续增长。
+- 死循环：多次采样，同一线程固定停在同一行。
+
+它不回答的问题是：**每个线程花了多少 CPU、历史趋势、堆里有哪些对象、变量的值**。`cpu=` 只是累计值，不是采样；要看 CPU 分布得用火焰图或 JFR。
+
+#### 为什么不能只用 jstack 定位 CPU
+
+- **只给单点，不给占比**：火焰图是 30 秒内采样上千次聚合出的百分比，jstack 是每个线程一个瞬间，只能说"它在这里"，说不出"它在这里待了多久"。
+- **需要先知道 TID**：得先用 `top -Hp` / `pidstat -t` 找到热线程，再人工转十六进制反查，链路长、依赖人工。
+- **safepoint bias**：dump 时线程停在安全点，JIT 内联后的调用链和行号可能不精确，纯计算循环尤其明显。
+- **不能高频连续采**：每次 dump 都要让线程到安全点，反复执行会干扰应用；而且几千个线程的文本无法直接聚合、对比和留存。
+- **看不到 native / 内核**：JNI、系统调用、内核态的热点不在 Java 栈里，需要 perf/eBPF 补充。
+
+所以 jstack 适合**死锁、锁等待、线程泄漏、已知热点 TID 的现场确认**；方法级 CPU 归因交给 async-profiler、Pyroscope 或 JFR。企业里常见组合是告警自动触发 jstack 留证，同时用持续 profiling 做归因。
+
+补充：`jstack -l` 额外打印 `java.util.concurrent` 的锁和 `Locked ownable synchronizers`；`-e` 打印扩展信息，不同 JDK 版本内容略有差异。`jcmd <pid> Thread.print` 等价，`kill -3 <pid>` 也能让 JVM 把 thread dump 打到标准输出（容器里常打到应用日志）。
+
+#### 什么是 safepoint bias
+
+安全点（safepoint）是 JVM 规定的、所有线程都能安全停下的位置。GC、线程 dump、偏向锁撤销等全局操作都要先让所有 Java 线程到达安全点。JIT 编译后的代码只在特定位置插入安全点轮询：方法返回、循环回边、部分调用点。
+
+`jstack` 抓 dump 本质上是一次 stop-the-world 的 VM 操作：等所有线程停在安全点，再遍历每个线程的栈。所以你看到的栈是"线程停在安全点时的栈"，不是"请求到达那一刻它正在执行的指令"。影响有三个：
+
+- 行号和栈顶可能指向最近的安全点轮询位置，而不是真正的热点指令；
+- 被 JIT 内联的方法可能没有独立栈帧，栈上看不到；
+- 反复 dump 做"土制采样"时，热点会被系统性地归到安全点位置，而不是均匀分布在实际执行位置——这就是 bias。
+
+规避：热点归因用 async-profiler 的 `-e cpu`，它基于 perf_events 在任意指令位置异步采样，不依赖安全点；启动参数加 `-XX:+DebugNonSafepoints` 改善行号精度；多次 jstack 只能降低偶然性，消除不了偏差。死锁和锁分析不受影响，因为锁状态本来就是在线程停下时记录的。
+
+#### 什么是 JIT 内联
+
+JIT（Just-In-Time）编译器在运行时把热点字节码编译成本地机器码；内联（inlining）是编译期的一种优化：把被调用方法的代码直接展开到调用处，省掉方法调用的开销（栈帧、参数传递、返回跳转），并让编译器能跨方法做常量传播、逃逸分析、死代码消除等优化。
+
+```java
+int add(int a, int b) { return a + b; }
+int calc() { return add(1, 2); }
+```
+
+内联后，`calc` 编译出的机器码里可能直接就是 `return 3`，`add` 不再有独立调用帧。HotSpot 按方法大小和调用热度决定是否内联（`-XX:MaxInlineSize`、`-XX:FreqInlineSize`），小方法、热点方法、单态调用点更容易被内联；接口和多态调用点如果实现太多（megamorphic），往往内联不了。
+
+对排查的影响：机器码里没有独立帧，`jstack` 或 perf 看到的栈可能只显示外层方法；行号变粗，热点方法可能"消失"在调用者里。JVM 保留调试元数据，异常栈通常还能还原逻辑调用链，但 profiler 的行号精度仍会受影响。想观察哪些方法被内联，可以临时加 `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining`，只在排查时用。
+
+**为什么至少要采三次？** 一次 `jstack` 只是一个瞬间快照，栈顶可能恰好是线程等锁、做 IO、路过安全点的位置，不能代表它大部分时间在哪；而且 `top -Hp` 看到的热点 TID 和抓 dump 的时刻有偏差，短命线程可能已经结束，线程池里热点也可能换到别的 worker。间隔 5～10 秒采三次，如果同一个线程每次都停在同一帧，才说明它确实长期在那里执行。
+
+这里要区分两件事：**业务线程不会执行 GC**，GC 由 `GC Thread#N`、`G1 Conc#N` 这类专用线程完成；STW 期间业务线程只是被暂停在安全点。如果 `top -Hp` 里热的是 GC 线程，那要按内存问题查（`jstat`、GC 日志），而不是继续看业务栈。
+
+如果线程有业务命名（比如 `cpu-spin-0`、`http-nio-8080-exec-3`），也可以直接用线程名搜，比 hex 更直观。
+
+### 第五步：jstack 看不出来时，抓火焰图
+
+`jstack` 的快照受 safepoint bias 和 JIT 内联影响，纯计算循环的行号可能不准，内联方法的调用链也可能看不到。这时用采样型 profiler：
+
+```bash
+# async-profiler（推荐，基于 perf_events 异步采样）
+./asprof -d 30 -e cpu -f /tmp/cpu.html <pid>
+
+# Arthas
+profiler start -e cpu
+# ...等待 30 秒...
+profiler stop --format html --file /tmp/cpu.html
+thread -n 3                        # 直接看最忙的 3 个线程栈
+```
+
+`asprof` 不是 JDK 自带的，来自 **async-profiler**：从 [GitHub Releases](https://github.com/async-profiler/async-profiler/releases/latest) 下载对应平台的包（macOS、linux-x64、linux-arm64），解压后执行 `bin/asprof`。2.x 版本的可执行文件叫 `profiler.sh`，命令参数相同。注意：
+
+- 必须和目标 JVM 用同一个用户执行，否则 attach 失败。
+- Linux 的 `-e cpu` 依赖 perf_events：`cat /proc/sys/kernel/perf_event_paranoid` 需要 ≤ 1（或 root/CAP_PERFMON）；受限时可退化为 `-e itimer`，精度略低。
+- 容器里跑通常需要 `--cap-add SYS_ADMIN`（或 `CAP_PERFMON`），并受宿主机 `perf_event_paranoid` 限制；跨容器 attach 可用 `--fdtransfer`。
+- macOS 上 CPU 采样基于系统定时器，`-e cpu` 通常可用，报错时试 `-e itimer`。
+- 没有安装条件时，Arthas 的 `profiler` 和 JDK 自带的 JFR 可以替代。
+
+生成的 HTML 火焰图里，横向宽度就是 CPU 占比，从下往上读到最宽的叶子方法，就是热点。async-profiler 不需要 `-XX:+PreserveFramePointer` 也能拿到完整 Java 栈。
+
+### 第六步：排除 GC 和 JIT
+
+GC 线程的 CPU 消耗在 `us` 里，容易被误认为业务热点：
+
+```bash
+jstat -gcutil <pid> 1000 10        # 每秒一次，看 YGC/FGC 次数和 GCT 总时间
+jcmd <pid> GC.heap_info
+jcmd <pid> GC.class_histogram      # 看哪些对象占内存（会触发 STW，慎用）
+```
+
+如果 `jstack` 里高 CPU 线程叫 `GC Thread#0`、`G1 Young RemSet Sampling`、`G1 Conc#0`，或者 `jstat` 显示 FGC 频繁、GCT 持续增长，那本质是**内存问题**，按 JVM 内存排查路径走（见 [JVM 内存溢出排查和解决](/study/jvm/oom-troubleshooting)）。
+
+JIT 编译线程（`C2 CompilerThread0` 等）在应用启动、大量类首次执行时短暂高 CPU 是正常的；持续高才需要怀疑动态生成类、脚本引擎或 CGLIB 代理过多。
+
+也可以用 JFR 留一份生产可用的记录：
+
+```bash
+jcmd <pid> JFR.start duration=60s filename=/tmp/rec.jfr settings=profile
+# 结束后用 JMC（JDK Mission Control，需单独安装）打开，或
+jfr print --events jdk.ExecutionSample /tmp/rec.jfr | head
+```
+
+### 第七步：确认 us / sy 的构成
+
+```bash
+vmstat 1                 # 看 r（运行队列）、cs（上下文切换）、us/sy/wa
+mpstat -P ALL 1          # 看是不是某个核被打满
+pidstat -w -p <pid> 1    # 进程级上下文切换
+perf top -p <pid>        # 内核视角热点（需要权限）
+```
+
+`perf` 抓 Java 栈需要 `-XX:+PreserveFramePointer`，否则只能看到解释器/JIT 代码地址；火焰图优先用 async-profiler。
+
+### 第八步：容器环境额外确认
+
+```bash
+cat /sys/fs/cgroup/cpu.max           # cgroup v2：quota period
+cat /sys/fs/cgroup/cpu.stat          # nr_throttled / throttled_usec 是否增长
+cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us   # cgroup v1
+docker stats
+```
+
+两个容器相关的坑：
+
+- JDK 8u191 之前不识别容器限额，按宿主机核数决定 GC 线程数和默认线程池大小，容器配额小的时候会起一堆线程互相抢 CPU，表现为 CPU 被限流、RT 抖动。
+- 容器被 CPU 限流（throttled）时，宿主监控看起来不高，但应用内部会出现"卡顿式"的 CPU 峰值，要结合 `nr_throttled` 判断。
+
+必要时用 `-XX:ActiveProcessorCount=N` 显式告诉 JVM 可用核数。
+
+## 3. us 高还是 sy 高，方向完全不同
+
+| 现象 | 常见原因 | 下一步动作 |
+| --- | --- | --- |
+| `us` 高，单线程打满一个核 | 死循环、自旋、正则回溯、大计算 | jstack 采样 + 火焰图，看固定栈 |
+| `us` 高，多线程均匀高 | 流量突增、缓存击穿、批量任务、消息积压 | 看 QPS/入口流量，考虑限流扩容 |
+| `us` 高，线程名是 GC Thread | 频繁 Young/Full GC | 转内存排查：jstat、GC 日志、堆 dump |
+| `sy` 高，`cs` 也高 | 线程频繁创建销毁、锁竞争、日志同步刷盘 | 看线程数趋势、锁、日志配置 |
+| `sy` 高，`si` 高 | 网络收包多、软中断集中 | 看流量、网卡多队列、连接数 |
+| `wa` 高，`us` 不高 | 磁盘 IO 或网络 IO 瓶颈 | 转 IO 排查（iostat、慢查询） |
+| `st` 高 | 宿主机超卖 | 找平台确认，不是应用问题 |
+
+### sy 高时常见的系统调用
+
+系统调用是用户态程序请求内核服务的入口。每次调用都有一次用户态到内核态的切换，单次通常微秒级；调用频率很高或单次耗时很长时，`sy` 就会明显上升。
+
+| 类别 | 常见调用 | Java 里对应什么 |
+| --- | --- | --- |
+| 进程/线程 | `clone`、`fork`、`execve`、`exit`、`wait4`、`sched_yield` | `new Thread`/线程池扩容、`ProcessBuilder`、JVM 启动和退出 |
+| 文件 | `openat`、`read`、`write`、`close`、`fsync`、`fdatasync`、`sendfile`、`mmap`/`munmap` | 日志写盘、文件上传下载、类加载读 JAR、堆转储 |
+| 网络 | `socket`、`bind`、`listen`、`accept4`、`connect`、`sendto`/`recvfrom`、`sendmsg`/`recvmsg`、`shutdown` | HTTP/RPC/数据库连接、Netty/NIO 读写 |
+| IO 多路复用 | `epoll_create1`、`epoll_ctl`、`epoll_wait`、`select`、`poll` | NIO、Netty、连接池事件循环 |
+| 同步与信号 | `futex`、`tgkill`、`rt_sigaction`、`rt_sigprocmask` | `synchronized`/`ReentrantLock` 竞争、`park`/`unpark`、JVM 信号处理 |
+| 内存 | `brk`、`mmap`、`munmap`、`mprotect`、`madvise` | 堆扩展、直接内存、JIT code cache、GC |
+| 时间 | `clock_nanosleep`、`nanosleep`、`clock_gettime` | `Thread.sleep`、超时控制；`clock_gettime` 常走 vDSO，不一定真正进内核 |
+| 异步 IO | `io_uring_enter` | 高性能异步 IO 框架 |
+
+观察手段：
+
+```bash
+strace -c -p <pid>            # 按系统调用汇总次数和耗时（attach 有开销，短时间用）
+strace -f -tt -T -p <pid>     # 看具体调用、时间点和耗时
+perf trace -p <pid>           # 开销相对低一些
+vmstat 1                      # cs 列看上下文切换
+pidstat -w -p <pid> 1         # 进程级上下文切换
+cat /proc/<pid>/status | grep ctxt   # 自愿/非自愿上下文切换累计值
+```
+
+治理方向在应用层：日志异步化和批量写、减少每次请求的 `fsync`、线程池复用而不是频繁建线程、降低锁竞争、合并小包减少网络调用次数、连接池和定时器复用。容器里的 seccomp 安全策略也可能让部分系统调用变慢。
+
+## 4. 常见根因清单
+
+| 根因 | 典型现象 | 关键证据 |
+| --- | --- | --- |
+| 死循环 / 无限重试 | 单线程长期 100%，RT 上升 | jstack 多次采样固定在同一行；火焰图集中在循环体 |
+| 正则灾难性回溯 | 某个请求触发后 CPU 飙升 | 火焰图落在 `java.util.regex.Pattern`；输入长度敏感 |
+| 频繁 GC | 多个 GC 线程高，内存曲线锯齿或持续上涨 | `jstat` FGC 频繁、GCT 增长；GC 日志 |
+| 日志打爆 | 火焰图在日志框架的格式化/append；磁盘 IO 也高 | 日志文件暴涨、debug 级别误开、异常循环打印堆栈 |
+| 序列化/加解密大对象 | 火焰图在 Jackson、Fastjson、加解密库 | 接口参数或报文体积异常 |
+| 流量突增 / 缓存击穿 | QPS 和 CPU 同步上涨，多线程均匀 | 监控流量曲线、缓存命中率 |
+| 线程频繁创建 / 线程泄漏 | `cs` 高、线程数持续上涨 | `jstack | grep 'java.lang.Thread.State' | wc -l`、`pidstat -w` |
+| 锁竞争 / 自旋 | sy 高、RT 抖动 | 火焰图在 `Unsafe.park`/`futex`；`jstack` 大量 BLOCKED |
+| 定时任务重叠 | 整点/定时点周期性飙升 | 任务执行时长超过调度间隔，日志时间对齐 |
+| JIT 编译线程 | 启动阶段短暂高，随后回落 | 线程名 `C2 CompilerThread`；正常现象 |
+| 监控/APM agent | 火焰图落在 agent 包名 | 对比接入 agent 前后的基线 |
+
+## 5. 止损与恢复
+
+顺序很重要：**先留证据，再动手恢复**。
+
+1. **保留现场**（越快越好）：
+   - `jstack <pid>` 间隔 5～10 秒采 2～3 次；
+   - `async-profiler` 抓 30 秒 CPU 火焰图；
+   - `jstat -gcutil` 记录一份；
+   - 如果内存也在涨，再考虑 `jcmd <pid> GC.heap_dump`（会 STW、占磁盘，评估后做）。
+2. **回滚优先**：如果近期有发布或配置变更，回滚通常最快、最确定。
+3. **摘流/重启**：单机问题先把流量摘掉；重启前务必完成第 1 步，否则重启后证据就没了。
+4. **限流降级扩容**：全集群问题时，先保住核心链路，再考虑扩容；如果是死循环类 bug，扩容只是把问题摊开。
+5. **根因修复**：根据火焰图/栈定位到代码后修复，补单测或压测复现。
+6. **验证与防复发**：观察 CPU、load、GC、RT 回落到基线；补充监控告警和常态化火焰图巡检。
+
+## 6. 本地复现练习
+
+示例代码见 CpuSpikeDemo.java，提供两种模式：
+
+```bash
+javac -d 示例 示例/CpuSpikeDemo.java
+java -cp 示例 CpuSpikeDemo spin    # 一个线程死循环，单核打满
+java -cp 示例 CpuSpikeDemo hash    # 单线程持续 SHA-256，模拟加解密/序列化类热点
+```
+
+定位练习（Linux）：
+
+```bash
+jps -l                                  # 找到 CpuSpikeDemo 的 PID
+top -Hp <pid>                           # 找到 cpu-spin-0 的 TID
+printf '0x%x\n' <tid>                   # 转十六进制
+jstack <pid> | grep -A 20 'nid=0x<hex>' # 应看到停在 spin() 的循环里
+```
+
+macOS 本地没有 `top -Hp`，可以直接用 `jstack <pid> | grep -A 20 cpu-spin` 按线程名定位，或用 `sample <pid> 5` 采样；线上排查仍以 Linux 命令为准。注意 macOS 上 `jstack` 的 `nid` 可能直接显示为十进制，按线程名搜索最稳。
+
+### 定位不到线程时怎么排查
+
+1. **确认模式**：`spin` 的线程名是 `cpu-spin-0`，`hash` 的线程名是 `cpu-hash-0`；跑 hash 模式搜 cpu-spin 自然搜不到。
+2. **确认 PID 是 Java 进程的**：用 `jps -l` 或 `pgrep -fl CpuSpikeDemo` 拿，不要用 shell 的 `$!`（通过 IDE、mvn、脚本包装启动时 `$!` 可能不是 JVM）。`jstack <pid>` 的尖括号是占位符，要替换成数字。
+3. **先看 jstack 本身有没有报错**：`jstack <pid> | head -5`。`No such process` 或 `state is not ready to participate in attach handshake` 说明 PID 错了或进程已退出；`Unable to attach` 一般是权限问题或 JDK 工具版本不一致。
+4. **列出所有线程名再找**：`jstack <pid> | grep '^"'`，线程头形如 `"cpu-spin-0" #20 [27395] ... nid=27395 runnable`。
+5. **换命令验证**：`jcmd <pid> Thread.print | grep -A 6 cpu-spin`。
+6. **IDE 启动的情况**：IDEA Run 窗口里能看到 PID，确认连的是同一个 JVM。
+
+一条可复制的完整命令：
+
+```bash
+PID=$(jps -l | awk '/CpuSpikeDemo/ {print $1}')
+echo "PID=$PID"
+jstack "$PID" | grep -A 6 'cpu-spin'
+```
+
+## 7. 预防
+
+- **监控告警**：CPU、load、GC 次数/耗时、线程数、RT 一起看，单看 CPU 容易误判。
+- **火焰图常态化**：定时抓生产火焰图做基线对比，异常时不用临时装工具。
+- **上线灰度**：CPU 类问题很多由发布引入，灰度能大幅缩小影响面。
+- **资源有界**：线程池、队列、缓存都设上限；避免无界队列和按请求创建线程。
+- **代码审查**：正则、循环、日志、序列化是四个高发区，评审时重点看。
+- **压测**：核心接口上线前压测，提前知道容量拐点。
+
+## 8. 面试回答
+
+### 8.1 面试官在考什么
+
+- **有没有体系**：止损、定位、根治的顺序，而不是一上来就重启。
+- **懂不懂指标**：`us`/`sy`、GC 线程、load 与 CPU 使用率的区别。
+- **会不会用工具且知道边界**：jstack 是快照，火焰图做归因，JFR + JMC 看时间线。
+- **有没有生产意识**：留现场、回滚、限流、复盘。
+- **是否诚实**：没处理过就说思路和验证方式，不编造项目经历。
+
+### 8.2 90 秒标准回答
+
+> CPU 飙升我会按"先止损、再定位、后根治"来处理，定位上分三层：进程、线程、代码。
+>
+> 先用 `top` 确认是哪个进程；再用 `top -Hp` 按线程排序，找到最忙的 TID，转成十六进制去 `jstack` 里搜 `nid`，就能看到这个线程执行到哪。单次 dump 是快照，我会间隔几秒采两三次，同一线程固定在同一帧才确认是热点。如果栈不准，比如被 JIT 内联了，就用 async-profiler 或 Arthas 抓 30 秒火焰图，直接看方法级占比。
+>
+> 同时排除 JVM 自身原因：`jstat -gcutil` 看 YGC/FGC 的频率和耗时；如果 `top` 里热的是 GC Thread，本质是内存问题，要按分配过快或内存泄漏查。再看 `us` 和 `sy`：`us` 高是业务代码在算，常见死循环、正则回溯、大对象序列化、日志打爆、流量突增；`sy` 高看 `vmstat` 的上下文切换，常见线程频繁创建、锁竞争、大量小 IO。容器里还要看 cgroup 的 throttled，老 JDK 不识别容器限额，会按宿主机核数起线程池和 GC 线程。
+>
+> 止损上，刚发布过优先回滚；单机先摘流；全集群限流降级扩容。重启前一定先 `jstack` 和火焰图留现场。事后补监控告警、持续 profiling、压测和灰度，把改进项闭环。
+
+### 8.3 30 秒简版
+
+> 先看影响面，`top` 找进程、`top -Hp` 找线程，TID 转十六进制配 `jstack` 多次采样；看不出就用火焰图。同时 `jstat` 排除 GC，看 `us`/`sy` 区分业务计算和系统调用。先回滚或摘流止损，重启前留现场，事后补监控和压测。
+
+### 8.4 追问与加分点
+
+- **为什么 jstack 要采多次？** 一次只是瞬间快照，可能恰好拍到线程等锁、做 IO 或停在安全点的位置，不能代表它大部分时间在哪；多次固定栈才是证据。GC 是独立 GC 线程做的，业务线程在 STW 时只是被暂停。jstack 还有 safepoint bias，纯计算循环的栈不精确。
+- **nid 为什么是十六进制？** JVM 线程 dump 的 `nid` 用十六进制表示操作系统线程 ID，所以要先 `printf '%x'` 转换。
+- **jstack 和火焰图怎么选？** jstack 回答"线程此刻在哪、有没有锁死"，火焰图回答"CPU 时间花在哪个方法"；前者取证，后者归因。
+- **火焰图和 JMC 都要看吗？** 不一定。火焰图看方法级热点，JFR + JMC 看 GC、分配、锁、异常的时间线；纯 CPU 热点通常看完火焰图就够了。
+- **CPU 100% 但业务正常，要不要处理？** 先看 RT、错误率、GC 和火焰图；可能是监控 agent、JIT 编译或短时 GC 空转，属于观察项，但要有基线判断。
+- **死锁会导致 CPU 高吗？** 不会。死锁是线程互相等待、CPU 反而不高，用 `jstack` 的 deadlock 提示或 `jcmd Thread.print -l` 定位。
+- **async-profiler 和 jstack 的区别？** jstack 是安全点快照，有偏；async-profiler 基于 perf_events 异步采样，能画出真实的 CPU 火焰图。
+- **没有权限装 async-profiler 怎么办？** 用 Arthas 的 `profiler`（只下一个 jar）或 JDK 自带的 JFR；Linux 上 perf 受限时可以退化为 `-e itimer`。
+- **容器里排查要注意什么？** 看 cgroup 的 `cpu.stat`/`throttled` 是否增长，确认 JDK 是否识别容器限额；宿主机 `top` 未必能看到容器内线程，必要时在容器内执行或直接抓 JFR。
+- **load 高就一定是 CPU 高吗？** 不一定。D 状态（不可中断 IO）的线程也计入 load，要结合 `%us`、`%wa` 判断。
+- **扩容能不能解决 CPU 高？** 能缓解流量型问题，但死循环、正则回溯、GC 这类单机 bug 扩容无效，要先定位根因。
+- **单机还是集群问题怎么判断？** 对比同服务其他实例的 CPU 和 RT：单机异常先摘流，多实例同时异常看流量、依赖和变更。
+- **线上 CPU 高但机器核数多，怎么确认是哪个核？** `mpstat -P ALL 1` 看单核；单线程死循环通常只打满一个核，整机使用率可能看起来不高，别只盯着总使用率。
+
+### 8.5 常见扣分点
+
+- 只说"top 看一下、重启一下"，没有定位过程和现场保留。
+- 把 load average 当 CPU 使用率，或把 iowait 高当成 CPU 忙。
+- 认为死锁会导致 CPU 飙升。
+- 只会 jstack，不知道它不统计 CPU、有 safepoint bias。
+- 忽略 GC 线程和容器限流。
+- 编造没做过的项目经历。没有实战就讲清思路、判断依据和验证方式。
+
+如果有真实案例，在标准回答后用 30 秒 STAR 补充：现象（监控指标）→ 判断（为什么这么查）→ 动作（命令和止损）→ 结果（指标回落）→ 改进（监控、规范、压测）。

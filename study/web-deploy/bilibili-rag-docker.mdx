@@ -1,0 +1,538 @@
+---
+title: "bilibili-rag 的 Dockerfile 与 docker-compose 入门教程"
+description: "镜像构建、多服务编排与日常命令"
+---
+
+记录日期：2026 年 10 月 19 日
+
+这篇笔记解释 bilibili-rag 项目如何用 Docker 打包和启动。内容基于 2026 年 10 月 19 日读取的仓库版本（commit `79a9b33`），项目地址：
+
+- [bilibili-rag 仓库](https://github.com/via007/bilibili-rag)
+- [Dockerfile](https://github.com/via007/bilibili-rag/blob/main/Dockerfile)
+- [docker-compose.yml](https://github.com/via007/bilibili-rag/blob/main/docker-compose.yml)
+- [frontend/Dockerfile](https://github.com/via007/bilibili-rag/blob/main/frontend/Dockerfile)
+
+以下解释是学习整理，项目后续更新后配置可能变化。
+
+## 一、先建立三个 Docker 概念
+
+- **镜像（Image）**：一个打包好的运行环境，包含操作系统基础、Python/Node、依赖和代码。可以理解为“做好的半成品”。
+- **容器（Container）**：镜像运行起来的实例。一个镜像可以启动多个容器。
+- **Docker Compose**：用一个 YAML 文件描述“要启动哪几个容器、端口怎么映射、数据放哪里”，然后一条命令一起启动。
+
+对应到这个项目：
+
+```text
+Dockerfile            → 构建 backend 镜像
+frontend/Dockerfile   → 构建 frontend 镜像
+docker-compose.yml    → 同时启动 backend + frontend，并配置端口、数据卷、健康检查
+```
+
+一句话理解：`Dockerfile` 是“怎么做容器”，`docker-compose.yml` 是“怎么把多个容器一起跑起来”。
+
+## 二、项目的容器架构
+
+```text
+主机浏览器
+   │
+   ├── localhost:3000 ──→ frontend 容器（Next.js）
+   │                          │ 浏览器里的前端代码请求
+   │                          ▼
+   └── localhost:8000 ──→ backend 容器（FastAPI + LangChain）
+                              │
+                              ├── /app/data  ←→ 主机 ./data（SQLite、Chroma）
+                              └── /app/logs  ←→ 主机 ./logs
+```
+
+两个容器：
+
+- **backend**：Python 3.11 + FastAPI + LangChain，提供 API，使用 SQLite 和 ChromaDB。
+- **frontend**：Node.js 22 + Next.js，提供网页界面。
+
+浏览器访问主机上的 3000 和 8000 端口，Docker 把请求转发到对应容器。
+
+## 三、后端 Dockerfile 逐行解释
+
+文件在项目根目录 `Dockerfile`：
+
+```dockerfile
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --upgrade pip \
+    && pip install -r requirements.txt
+
+COPY app ./app
+
+EXPOSE 8000
+
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+### 3.1 基础镜像
+
+```dockerfile
+FROM python:3.11-slim
+```
+
+- 基于 Debian slim 的 Python 3.11 镜像。
+- `slim` 版本比完整版小，只保留运行 Python 需要的基础内容。
+- 项目需要 Python 3.11，因为依赖和代码按这个版本准备。
+
+### 3.2 环境变量
+
+```dockerfile
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+```
+
+- `PYTHONDONTWRITEBYTECODE=1`：不生成 `.pyc` 缓存文件，容器更干净。
+- `PYTHONUNBUFFERED=1`：Python 输出不缓冲，日志能实时进入 `docker compose logs`。
+- `PIP_NO_CACHE_DIR=1`：pip 不保留安装缓存，减小镜像体积。
+
+### 3.3 工作目录
+
+```dockerfile
+WORKDIR /app
+```
+
+容器里的工作目录设为 `/app`。后面的 `COPY`、`CMD` 都相对于它。
+
+### 3.4 安装系统依赖
+
+```dockerfile
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+- `build-essential`：编译工具。有些 Python 包需要本地编译。
+- `ffmpeg`：处理音视频。这个项目要把视频音频提取出来做 ASR 转写，所以需要 ffmpeg。
+- `--no-install-recommends`：只装必要依赖，少装推荐包，减小体积。
+- `rm -rf /var/lib/apt/lists/*`：删除 apt 缓存，减小镜像层大小。
+
+### 3.5 安装 Python 依赖
+
+```dockerfile
+COPY requirements.txt .
+RUN pip install --upgrade pip \
+    && pip install -r requirements.txt
+```
+
+先复制 `requirements.txt`，再安装依赖。
+
+### 3.6 为什么先复制 requirements，再复制 app？
+
+Docker 构建是分层的，每一行指令是一层，层可以被缓存。
+
+- 如果 `requirements.txt` 没变，修改 `app/` 代码后重新构建，`pip install` 这一层可以直接复用。
+- 如果先 `COPY . .` 再安装依赖，任何代码改动都会让依赖层缓存失效，每次都要重新装一遍。
+
+所以推荐顺序是：
+
+```text
+复制依赖清单 → 安装依赖 → 复制业务代码
+```
+
+### 3.7 复制业务代码
+
+```dockerfile
+COPY app ./app
+```
+
+只复制 `app/` 目录。测试、前端、文档、数据不需要进入后端镜像；`.dockerignore` 会进一步排除。
+
+### 3.8 声明端口
+
+```dockerfile
+EXPOSE 8000
+```
+
+`EXPOSE` 只是声明“容器内部使用 8000 端口”，它**不会**把端口发布到主机。真正对外暴露端口要靠 Compose 的 `ports`。
+
+### 3.9 启动命令
+
+```dockerfile
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+- `python -m uvicorn`：用 uvicorn 启动 FastAPI。
+- `app.main:app`：`app/main.py` 里的 `app` 对象。
+- `--host 0.0.0.0`：监听容器内所有网卡。如果写 `127.0.0.1`，只有容器自己访问得到，Docker 端口映射进不来。
+- `--port 8000`：容器内监听 8000。
+
+## 四、docker-compose.yml 逐段解释
+
+文件在项目根目录 `docker-compose.yml`：
+
+```yaml
+name: bilibili-rag
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bilibili-rag-backend
+    env_file:
+      - .env
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      DEBUG: "false"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    container_name: bilibili-rag-frontend
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+```
+
+### 4.1 项目名
+
+```yaml
+name: bilibili-rag
+```
+
+Compose 项目名。Compose 会用它给网络、容器等资源加前缀，方便管理。
+
+### 4.2 services
+
+```yaml
+services:
+  backend:
+  frontend:
+```
+
+定义两个服务。每个服务最终对应一个容器。
+
+### 4.3 backend 服务
+
+| 配置 | 含义 |
+| --- | --- |
+| `build.context: .` | 用项目根目录作为构建上下文。 |
+| `build.dockerfile: Dockerfile` | 用根目录的 `Dockerfile` 构建镜像。 |
+| `container_name: bilibili-rag-backend` | 给容器起固定名字，方便查看日志。 |
+| `env_file: .env` | 运行时把 `.env` 里的变量注入容器。 |
+| `environment` | 覆盖三个变量：监听地址、端口、关闭调试。 |
+| `ports: "8000:8000"` | 主机 8000 → 容器 8000。 |
+| `volumes: ./data:/app/data` | 主机 `./data` ↔ 容器 `/app/data`。 |
+| `volumes: ./logs:/app/logs` | 主机 `./logs` ↔ 容器 `/app/logs`。 |
+| `healthcheck` | 每 30 秒请求容器内的 `/health`。 |
+| `restart: unless-stopped` | 崩溃或机器重启时自动拉起，手动停止除外。 |
+
+#### environment 和 env_file 的关系
+
+- `env_file` 从 `.env` 读取变量，注入容器。
+- `environment` 里写的变量优先级更高，会覆盖 `.env` 里的同名变量。
+- 例如 `.env` 里可能是 `DEBUG=true`，这里写 `DEBUG: "false"`，容器最终拿到 `false`。
+- YAML 里 `"false"` 加引号，是因为环境变量的值都是字符串；不加引号可能被 YAML 解析成布尔值。
+
+#### ports：主机端口在前，容器端口在后
+
+```yaml
+ports:
+  - "8000:8000"
+```
+
+格式是：
+
+```text
+主机端口:容器端口
+```
+
+左边是你在浏览器里访问的端口，右边是容器内部监听的端口。如果主机 8000 被占用，可以改成：
+
+```yaml
+ports:
+  - "8001:8000"
+```
+
+这样浏览器访问 `localhost:8001`，仍然转发到容器的 8000。
+
+#### volumes：数据持久化
+
+```yaml
+volumes:
+  - ./data:/app/data
+  - ./logs:/app/logs
+```
+
+格式是：
+
+```text
+主机目录:容器目录
+```
+
+- 容器写入 `/app/data` 的 SQLite 数据库和 Chroma 向量库，会出现在主机的 `./data`。
+- 容器写入 `/app/logs` 的日志，会出现在主机的 `./logs`。
+- 如果不挂载，数据会写在容器内部；容器删除后数据就丢了。
+- 执行 `docker compose down` 只删除容器和网络，不会删除主机上的 `./data` 和 `./logs`。
+
+#### healthcheck：健康检查
+
+```yaml
+healthcheck:
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 20s
+```
+
+- 每 30 秒在容器内请求 `http://127.0.0.1:8000/health`。
+- 请求成功，容器状态是 `healthy`；连续失败 3 次，状态是 `unhealthy`。
+- `start_period: 20s` 给应用 20 秒启动缓冲期，避免刚启动就被判定失败。
+- 用 Python 的 `urllib` 而不是 `curl`，是因为镜像里没有额外安装 curl。
+
+查看状态：
+
+```bash
+docker compose ps
+```
+
+#### restart: unless-stopped
+
+```yaml
+restart: unless-stopped
+```
+
+- 容器崩溃、Docker 重启、机器重启时自动拉起。
+- 你手动执行 `docker compose stop` 后，不会自动拉起。
+
+### 4.4 frontend 服务
+
+| 配置 | 含义 |
+| --- | --- |
+| `build.context: ./frontend` | 用 `frontend/` 作为构建上下文。 |
+| `build.args.NEXT_PUBLIC_API_URL` | 构建时传入后端地址，默认 `http://localhost:8000`。 |
+| `environment` | 运行时也设置同一个变量。 |
+| `ports: "3000:3000"` | 主机 3000 → 容器 3000。 |
+| `depends_on: backend` | 先启动 backend，再启动 frontend。 |
+| `restart: unless-stopped` | 自动重启。 |
+
+#### NEXT_PUBLIC_API_URL 的关键点
+
+```yaml
+NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+```
+
+含义是：优先使用环境变量 `NEXT_PUBLIC_API_URL`，没有就用默认值 `http://localhost:8000`。
+
+这里有一个容易踩的坑：
+
+- 这个地址是给**浏览器**用的。浏览器在主机上，所以 `localhost:8000` 能访问主机映射出来的 backend。
+- 如果在前端容器内部用 `http://localhost:8000` 请求 backend，它指的是“frontend 容器自己”，不是 backend 容器。
+- 容器之间应该用服务名，例如 `http://backend:8000`。
+
+这个项目的前端是浏览器端请求 API，所以默认 `localhost:8000` 是对的。
+
+另外，Next.js 的 `NEXT_PUBLIC_*` 变量会在**构建时**被写进前端代码。改了 API 地址后，不能只重启容器，必须重新构建 frontend：
+
+```bash
+docker compose up -d --build frontend
+```
+
+#### depends_on 的局限
+
+```yaml
+depends_on:
+  - backend
+```
+
+它只保证“先启动 backend 容器”，不保证 backend 的 `/health` 已经通过。前端可能先启动，浏览器请求会短暂失败。
+
+更严格的做法是等待健康检查通过：
+
+```yaml
+depends_on:
+  backend:
+    condition: service_healthy
+```
+
+这个项目没有这么写，所以启动后可能需要等几秒或刷新页面。
+
+## 五、前端 Dockerfile 的多阶段构建
+
+`frontend/Dockerfile` 使用了三个阶段：
+
+```dockerfile
+FROM node:22-alpine AS deps
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run build
+
+FROM node:22-alpine AS runner
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/next.config.ts ./next.config.ts
+COPY --from=builder /app/public ./public
+
+EXPOSE 3000
+
+CMD ["npm", "run", "start"]
+```
+
+三个阶段分别做什么：
+
+1. **deps 阶段**：复制 `package.json` 和 `package-lock.json`，执行 `npm ci`。`npm ci` 严格按 lock 文件安装，适合生产构建。
+2. **builder 阶段**：复制依赖和源码，执行 `npm run build`，生成 `.next` 生产构建产物。`NEXT_PUBLIC_API_URL` 在这个阶段被写进前端代码。
+3. **runner 阶段**：只复制构建产物、`node_modules`、`package.json`、`next.config.ts`、`public`，执行 `npm run start`。最终镜像不包含源码和构建工具。
+
+多阶段构建的核心是：**前面的阶段负责构建，最后一个阶段只保留运行所需的内容**。
+
+一个可优化点：runner 阶段把 builder 的整个 `node_modules` 复制进来，可能包含开发依赖。可以进一步使用 Next.js 的 `output: 'standalone'` 或 `npm prune --production` 来减小镜像体积。
+
+## 六、.dockerignore 和 .env
+
+### 6.1 .dockerignore
+
+后端 `.dockerignore` 排除了：
+
+```text
+.git
+.claude
+.DS_Store
+.env
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+data
+logs
+frontend
+assets
+skills
+test
+```
+
+作用：
+
+- `.env` 不进入镜像，避免 API Key 被打包进镜像层。
+- `data/`、`logs/` 不复制，避免把本机数据带进镜像。
+- `frontend/` 不复制，因为后端镜像只需要 `app/`。
+- `.git`、测试、缓存不复制，构建更快。
+
+### 6.2 .env 的两个用途
+
+项目根目录的 `.env` 有两个作用：
+
+1. 被 Compose 的 `env_file` 注入 backend 容器。
+2. 被 Compose 用于 `${NEXT_PUBLIC_API_URL:-...}` 这样的变量替换。
+
+`.dockerignore` 把 `.env` 排除在构建上下文之外，所以它不会被打进镜像；但它在运行时仍然可以通过 `env_file` 注入。这是一个安全设计。
+
+启动前准备 `.env`：
+
+```bash
+cp .env.example .env
+```
+
+然后填写 API Key、模型名等配置。不要把真实 `.env` 提交到 Git。
+
+## 七、启动和常用命令
+
+在项目根目录：
+
+```bash
+# 第一次启动：构建镜像并后台启动
+docker compose up -d --build
+
+# 查看容器状态（包括 healthy/unhealthy）
+docker compose ps
+
+# 看后端日志
+docker compose logs -f backend
+
+# 看前端日志
+docker compose logs -f frontend
+
+# 停止并删除容器；./data 和 ./logs 里的数据还在
+docker compose down
+
+# 改了代码后重新构建并启动
+docker compose up -d --build
+```
+
+启动后访问：
+
+- 前端：`http://localhost:3000`
+- 后端接口文档：`http://localhost:8000/docs`
+
+## 八、最容易混淆的几个点
+
+| 容易混淆的点 | 正确理解 |
+| --- | --- |
+| `EXPOSE` 等于对外发布端口 | 不是。`EXPOSE` 只是声明；真正发布靠 Compose 的 `ports`。 |
+| `ports` 哪边是主机 | 左边是主机，右边是容器：`"8000:8000"`。 |
+| `volumes` 哪边是主机 | 左边是主机，右边是容器：`./data:/app/data`。 |
+| 容器里的 `localhost` 是主机 | 不是。容器里的 `localhost` 是容器自己；容器之间用服务名 `backend`。 |
+| `depends_on` 会等后端健康 | 不会。它只保证启动顺序；要等健康检查需写 `condition: service_healthy`。 |
+| 改 `NEXT_PUBLIC_*` 重启就行 | 不行。它在构建时写入前端代码，需要重新 build frontend。 |
+| `docker compose down` 会删数据 | 不会删主机上的 bind mount 数据；但 `down -v` 会删除命名卷。 |
+
+## 九、文件与参考
+
+- [bilibili-rag 仓库](https://github.com/via007/bilibili-rag)
+- [后端 Dockerfile](https://github.com/via007/bilibili-rag/blob/main/Dockerfile)
+- [docker-compose.yml](https://github.com/via007/bilibili-rag/blob/main/docker-compose.yml)
+- [前端 Dockerfile](https://github.com/via007/bilibili-rag/blob/main/frontend/Dockerfile)
+- [.env.example](https://github.com/via007/bilibili-rag/blob/main/.env.example)
+- [.dockerignore](https://github.com/via007/bilibili-rag/blob/main/.dockerignore)
+- 相关笔记：[LangChain 练手项目：bilibili-rag 与 shopkeeper-agent](/study/ai-apps/langchain-bilibili-rag)
+
+## 十、一句话总结
+
+这个 Compose 做的事就是：构建并启动一个 Python 后端容器和一个 Next.js 前端容器，把后端的 8000、前端的 3000 映射到主机，把 SQLite/Chroma 和日志挂载到主机目录，并给后端配置健康检查和自动重启。Dockerfile 负责“怎么做镜像”，Compose 负责“怎么把两个容器一起跑起来”。

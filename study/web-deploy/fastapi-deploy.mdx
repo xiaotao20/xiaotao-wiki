@@ -1,0 +1,298 @@
+---
+title: "FastAPI 服务企业部署完整流程"
+description: "域名、云服务器、systemd、Nginx、HTTPS 与故障定位"
+---
+
+记录日期：2026 年 10 月 18 日。
+
+本文以 `/Users/xiaotao/Dev/Projects/Python/fastapi_tutorial/01_hello.py` 为例，说明一个 FastAPI 服务从域名到公网访问的常见部署过程。本文只说明步骤，不会实际购买域名、开通云服务器或执行部署。
+
+## 一、先看本例服务
+
+`01_hello.py` 中定义了 FastAPI 应用对象：
+
+```python
+app = FastAPI(...)
+
+@app.get("/")
+def read_root():
+    return {"message": "Hello FastAPI"}
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+```
+
+当前文件已经有 `app` 对象和 `/`、`/health` 两个接口。项目的 `requirements.txt` 锁定了 FastAPI 和 Uvicorn 等依赖。部署时服务器需要安装这些依赖，并启动一个 ASGI 服务器（这里用 Uvicorn）来运行 `app`。
+
+开发时项目注释中的启动命令是：
+
+```bash
+uvicorn 01_hello:app --reload
+```
+
+冒号左侧 `01_hello` 表示 Python 模块文件 `01_hello.py`，右侧 `app` 表示模块中的 FastAPI 对象。生产环境不加 `--reload`，通常绑定 `127.0.0.1`，再由 Nginx 接收公网流量。
+
+## 二、访问链路全景
+
+一个常见的单机部署链路如下：
+
+```text
+浏览器
+  │ https://api.example.com
+  ▼
+DNS：api.example.com → 云服务器公网 IP
+  ▼
+云安全组 / 主机防火墙：允许 443（HTTPS）
+  ▼
+Nginx：处理 HTTPS、域名和反向代理
+  ▼
+Uvicorn：监听 127.0.0.1:8000
+  ▼
+FastAPI app：匹配路由并执行 Python 函数
+```
+
+域名不会直接找到 Python 函数。DNS 只负责把域名解析到 IP；Nginx 把到达服务器的 HTTP 请求转发给 Uvicorn；Uvicorn 将请求交给 FastAPI 应用。
+
+## 三、准备应用和发布内容
+
+企业通常先把代码放进 Git 仓库，由 CI/CD 流程测试并发布。服务器不应该依赖开发者 Mac 上的路径或虚拟环境。
+
+发布前至少确认：
+
+- 本地能启动应用，`/` 返回 `{"message": "Hello FastAPI"}`，`/health` 返回 `{"status": "ok"}`。
+- 依赖记录在 `requirements.txt`，依赖版本可复现。
+- 配置和密钥放在环境变量或密钥服务中，不提交到 Git。
+- 生产启动命令不带 `--reload`。
+
+本例的 `01_hello.py` 以数字开头，Uvicorn 的导入字符串通常可以按项目当前写法 `01_hello:app` 使用。为了让正式项目结构更清晰，通常会将入口整理成 `app/main.py`，并使用 `app.main:app`；这里后续示例仍展示如何运行当前文件。
+
+## 四、申请域名并完成 DNS 配置
+
+1. 在域名注册商处搜索并注册域名，例如 `example.com`。企业真实业务通常由企业主体完成注册和实名认证，并确认续费责任人、付款方式和账号归属。
+2. 选择 DNS 服务商。可以使用注册商 DNS，也可以使用云厂商 DNS。
+3. 在云平台准备服务器并取得固定公网 IP（通常称为弹性公网 IP/EIP）。尽量使用固定 IP，避免服务器重建后地址变化。
+4. 在 DNS 控制台新增记录，例如：
+
+   | 类型 | 主机记录 | 记录值 | 用途 |
+   | --- | --- | --- | --- |
+   | A | `api` | `服务器公网 IPv4` | 让 `api.example.com` 指向服务器 |
+   | A | `@` | `服务器公网 IPv4` | 让根域名 `example.com` 指向服务器（按需） |
+
+   如果配置 IPv6，则增加 AAAA 记录。若 `www` 要跟随根域名，也可用 CNAME 指向根域名。
+5. 等待 DNS 生效，并检查解析结果。DNS 只建立“域名 → IP”的关系，不会自动部署应用或打开服务器端口。
+
+如果服务器位于中国大陆，网站或面向公众提供服务的域名通常需要按主管部门要求完成 ICP 备案后再对外提供访问；经营性互联网信息服务还可能涉及 ICP 许可证。备案、许可要求取决于服务内容和部署地域，应在购买资源前向云厂商和主管部门核实。部署在中国大陆以外通常不走大陆 ICP 备案流程，但仍需遵守服务器所在地法律法规及平台要求。
+
+## 五、购买和初始化云服务器
+
+企业常见做法是在云厂商创建一台 Linux 云服务器（ECS/VM），选择业务用户所在区域、合适的 CPU/内存和 Ubuntu LTS 等维护周期较长的系统，并绑定固定公网 IP。练习服务可用一台小规格实例；正式业务要根据并发、可用性和资源监控调整规格。
+
+### 网络与安全组
+
+只开放必要端口：
+
+| 端口 | 用途 | 建议 |
+| --- | --- | --- |
+| 22/TCP | SSH 管理 | 仅允许办公网络或 VPN 的固定 IP，不要对全网开放密码登录 |
+| 80/TCP | HTTP 和证书签发/跳转 | 公网开放，通常用于跳转到 HTTPS |
+| 443/TCP | HTTPS | 公网开放 |
+| 8000/TCP | Uvicorn 应用端口 | 不对公网开放，只监听服务器本机回环地址 |
+
+云安全组是云平台的网络防火墙；服务器上的 `ufw`/`nftables` 是操作系统防火墙。两处规则都要检查。公网用户应访问 80/443，不应绕过 Nginx 直接访问 Uvicorn 的 8000 端口。
+
+### 登录和最小权限
+
+使用 SSH 密钥登录服务器，创建专门运行应用的普通 Linux 用户（例如 `fastapi`），不要让 Web 服务长期以 `root` 运行。更新系统安全补丁，并限制 SSH 管理来源。
+
+## 六、把代码发布到服务器
+
+下面用 Ubuntu、Git 仓库和 `/srv/fastapi-tutorial` 作为示例路径；实际仓库地址、用户名和路径按项目替换。
+
+### 1. 安装运行环境
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip git nginx
+```
+
+### 2. 获取代码并创建独立虚拟环境
+
+```bash
+sudo useradd --system --create-home --home-dir /srv/fastapi-tutorial --shell /usr/sbin/nologin fastapi
+sudo mkdir -p /srv/fastapi-tutorial
+sudo chown -R fastapi:fastapi /srv/fastapi-tutorial
+sudo -u fastapi git clone https://git.example.com/team/fastapi-tutorial.git /srv/fastapi-tutorial
+cd /srv/fastapi-tutorial
+sudo -u fastapi python3 -m venv .venv
+sudo -u fastapi .venv/bin/python -m pip install --upgrade pip
+sudo -u fastapi .venv/bin/pip install -r requirements.txt
+```
+
+如果仓库根目录不是教程项目目录，需要调整 `git clone` 后的工作路径，确保 `01_hello.py` 和 `requirements.txt` 位于后续配置的 `WorkingDirectory` 中。不要把 Mac 上的 `.venv` 复制到 Linux：虚拟环境包含平台相关路径和二进制依赖，应在服务器或对应 Linux 构建环境重新安装。
+
+企业 CI/CD 通常会在构建阶段运行测试，再打包不可变制品或容器镜像；部署阶段把新版本发布到服务器/集群。手工 `git pull` 适合演示流程，不是多人协作和频繁发布时的最佳长期方案。
+
+### 3. 在本机回环地址验证应用
+
+先手动启动，确认 Python 应用本身能工作：
+
+```bash
+cd /srv/fastapi-tutorial
+.venv/bin/uvicorn 01_hello:app --host 127.0.0.1 --port 8000
+```
+
+在另一个 SSH 会话中测试：
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+预期返回：
+
+```json
+{"status":"ok"}
+```
+
+这一步只验证 Uvicorn 与 FastAPI。此时应用仅监听本机回环地址，外部浏览器无法直接连到 8000；公网访问由之后的 Nginx 提供。
+
+## 七、用 systemd 保持服务运行
+
+生产进程不能依赖 SSH 窗口。systemd 可以在后台启动服务、异常退出后重启，并在开机时自动启动。
+
+创建 `/etc/systemd/system/fastapi-tutorial.service`：
+
+```ini
+[Unit]
+Description=FastAPI Tutorial Service
+After=network.target
+
+[Service]
+User=fastapi
+Group=fastapi
+WorkingDirectory=/srv/fastapi-tutorial
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/fastapi-tutorial/.venv/bin/uvicorn 01_hello:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+应用中没有共享内存状态时，可以按机器 CPU 和负载选择 worker 数量；本例很小，1～2 个 worker 足以演示。worker 是多个独立进程，不能共享 Python 内存中的变量。生产 worker 数量应通过压测和监控决定，不应盲目调大。
+
+加载并启动：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now fastapi-tutorial
+sudo systemctl status fastapi-tutorial
+```
+
+查看应用日志：
+
+```bash
+sudo journalctl -u fastapi-tutorial -f
+```
+
+更新 service 文件后执行 `sudo systemctl daemon-reload`；更新代码或依赖后按发布流程重启服务：
+
+```bash
+sudo systemctl restart fastapi-tutorial
+```
+
+## 八、配置 Nginx 反向代理
+
+Nginx 对外监听 80/443，接收域名请求，再将请求转发给本机 Uvicorn。创建 `/etc/nginx/sites-available/fastapi-tutorial`：
+
+```nginx
+server {
+    listen 80;
+    server_name api.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+启用并检查配置：
+
+```bash
+sudo ln -s /etc/nginx/sites-available/fastapi-tutorial /etc/nginx/sites-enabled/fastapi-tutorial
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+现在 DNS 已指向该服务器、80 端口已放通时，可以先用 `http://api.example.com/health` 验证 DNS、Nginx、Uvicorn、FastAPI 的整条 HTTP 链路。正式服务应配置 HTTPS 后再开放业务。
+
+## 九、配置 HTTPS 证书
+
+HTTPS 由 TLS 证书证明域名身份并加密浏览器与服务器之间的流量。证书需要绑定实际域名，DNS 已解析到服务器且公网 80/443 可达后，常见做法是使用 Let's Encrypt 与 Certbot 自动申请和续期，或使用云厂商证书服务。
+
+Ubuntu 上可按照当前系统和云厂商文档安装 Certbot Nginx 插件，随后执行类似命令：
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d api.example.com
+```
+
+Certbot 通常会校验域名控制权、配置证书并可选择把 HTTP 重定向到 HTTPS。完成后验证：
+
+```bash
+curl -i https://api.example.com/health
+```
+
+还应确认自动续期定时器正常，并定期检查续期；证书过期会导致浏览器告警或拒绝连接。
+
+## 十、企业的发布、监控和回滚
+
+单台服务器的基本发布顺序是：
+
+1. 开发者提交代码到 Git。
+2. CI 自动安装锁定依赖并运行测试；测试失败则停止发布。
+3. 将版本制品发布到服务器，安装依赖并执行必要的数据库迁移。
+4. 重启/滚动更新应用进程。
+5. 检查进程状态、`/health`、错误日志和关键业务接口。
+6. 指标异常时切回上一个制品并恢复配置；数据库迁移需单独设计兼容和回滚策略。
+
+长期运行还应监控进程存活、CPU、内存、磁盘、请求量、延迟、错误率和日志。当前 `/health` 只返回固定状态，能说明应用进程响应了请求，但不能证明数据库、缓存或外部模型服务都正常；复杂服务应区分存活检查和依赖就绪检查。
+
+企业多实例架构通常会扩展为：
+
+```text
+DNS → CDN/WAF（按需）→ 云负载均衡器 → 多台应用实例/容器 → 托管数据库/缓存
+```
+
+负载均衡器把请求分到多个实例，健康检查会摘除故障实例；容器和 Kubernetes 是更大规模团队常见选择，但会增加镜像、集群、网络、监控和发布复杂度。对本例的两个简单接口，一台 VM + systemd + Nginx 足以理解完整上线链路，不必一开始就引入 Kubernetes。
+
+## 十一、访问时的故障定位顺序
+
+按流量经过的顺序排查，避免一开始只盯 Python 代码：
+
+1. 域名是否续费、DNS A/AAAA 记录是否正确。
+2. 云安全组和系统防火墙是否允许 80/443。
+3. Nginx 是否运行、配置是否通过 `nginx -t`，错误日志有什么信息。
+4. systemd 服务是否运行，`journalctl -u fastapi-tutorial` 是否有异常。
+5. Uvicorn 是否监听 `127.0.0.1:8000`，本机 `curl` 是否成功。
+6. 如果只有 HTTPS 失败，检查证书域名、有效期和续期状态。
+
+## 十二、从浏览器到 Python 函数的完整过程
+
+用户打开 `https://api.example.com/` 后：
+
+1. 浏览器查询 DNS，取得服务器公网 IP。
+2. 浏览器与服务器 443 端口建立 TLS 连接并发送 HTTP 请求。
+3. 云安全组放行流量，Nginx 根据域名和路径选择站点配置。
+4. Nginx 将请求代理到 `127.0.0.1:8000`。
+5. Uvicorn 将 ASGI 请求交给 FastAPI 的 `app`。
+6. FastAPI 根据 `GET /` 匹配 `read_root()`，执行函数并将字典序列化为 JSON。
+7. 响应依次经 Uvicorn、Nginx、TLS 连接返回浏览器。
+
+域名、DNS、云服务器、安全组、Nginx、Uvicorn 和 FastAPI 各自负责不同层次；它们组合起来，才形成“通过域名访问 Python 接口”的完整部署。

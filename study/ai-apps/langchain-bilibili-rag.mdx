@@ -1,0 +1,261 @@
+---
+title: "LangChain 练手项目：bilibili-rag 与 shopkeeper-agent"
+description: "业务场景、技术栈、源码阅读与练习顺序"
+---
+
+记录日期：2026 年 10 月 19 日
+
+用途：记录两个适合当前阶段的中文 LangChain 练手项目的业务场景、技术栈和源码阅读顺序，方便后续按文件逐步阅读和实践。
+
+资料状态：
+
+- 项目的 Star 数、最近更新时间、许可证和依赖版本于 2026 年 10 月 19 日核实。
+- 代码行数为本地统计：bilibili-rag 的 `app/` 目录约 5400 行；shopkeeper-agent 的 `app/` 目录约 3100 行。后续项目更新后行号可能变化。
+- 文件阅读顺序和练习建议是 AI 整理的学习建议，不是项目官方文档。
+- 记录的两个代码版本：bilibili-rag `79a9b33`（2026-09-27），shopkeeper-agent `0ab1410`（2026-10-14）。
+
+## 一、选择标准与结论
+
+选择标准：中文项目、有真实业务场景、使用 LangChain 核心能力、Star 数约 1000 即可、代码量可控、当前仍在维护。
+
+结论：
+
+| 项目 | Star | 许可证 | 后端代码量 | 定位 | 适合练习的阶段 |
+| --- | ---: | --- | ---: | --- | --- |
+| bilibili-rag | 1342 | Apache-2.0 | 约 5400 行 | RAG 知识库问答 | 第 2 周：文档切分、检索、带出处回答 |
+| shopkeeper-agent | 468 | MIT | 约 3100 行 | LangGraph + 自然语言问数 | 第 3 周：工具调用、流程控制、状态管理 |
+
+说明：shopkeeper-agent 的 Star 数不到 1000，但代码量只有约 3100 行，而且仓库本身就是按学习路径组织的，实际难度比很多万 Star 平台低。如果坚持 1000 Star 以上，可以看文末的替代项。
+
+## 二、项目一：bilibili-rag
+
+### 2.1 基本信息
+
+- 仓库：https://github.com/via007/bilibili-rag
+- Star：1342；许可证：Apache-2.0；最近更新：2026-09-27。
+- 业务：把 B 站收藏夹变成可对话的知识库。
+- 技术栈：FastAPI + LangChain 0.3.7 + langchain-chroma + ChromaDB + SQLite + DashScope（ASR/Embedding）+ OpenAI 兼容 LLM。
+- 代码规模：`app/` 下 19 个 Python 文件，约 5400 行；仓库全部 Python 文件约 7200 行（含测试、脚本等）。
+
+### 2.2 业务链路
+
+1. B 站扫码登录，读取收藏夹和视频信息。
+2. 获取视频字幕或正文；没有字幕时用 ASR 把音频转成文字。
+3. 文本切分、Embedding，写入 Chroma 向量库。
+4. 用户提问：向量检索（MMR）加关键词检索，多路结果用 RRF 融合。
+5. 拼接检索上下文，调用 LLM 流式生成回答，返回来源。
+6. 支持导出视频原始内容或 AI 整理笔记为 Markdown。
+
+### 2.3 LangChain 用在哪些地方
+
+- `RecursiveCharacterTextSplitter`：切分文本，参数是 `chunk_size=1000`、`chunk_overlap=200`，分隔符包含中文标点。
+- `DashScopeEmbeddings`：调用通义千问的 Embedding 模型。
+- `Chroma`：向量存储和检索。
+- `Document` 和 metadata：保存 `bvid`、标题、来源、文档类型、分块序号、URL 等，用于引用和去重。
+- `max_marginal_relevance_search`：MMR 检索，兼顾相关性和结果多样性；失败时降级到 `similarity_search`。
+- 关键词打分和 RRF 融合是项目自研的，在 `app/services/retrieval.py`，不是 LangChain 内置能力。
+- 注意：回答生成部分直接用 OpenAI 兼容 SDK 流式调用，不是完整的 RetrievalQA 链。这个项目把 LangChain 当“工具箱”用，检索和向量库用 LangChain，提示词拼接和 LLM 调用自己控制。
+
+### 2.4 源码阅读顺序（重点）
+
+先记住两条主线，不要从头到尾读：
+
+- 入库线：`knowledge.py` → `content_fetcher.py` → `asr.py` → `rag.add_video_content`。
+- 问答线：`chat.py` → `rag.search` + 关键词检索 → RRF 融合 → 拼提示词 → LLM 流式输出。
+
+#### 第 0 步：先跑起来
+
+1. `README.md`：看快速开始、环境变量和 Docker 部署。
+2. `app/config.py`（76 行）：配置项，包括模型、Embedding、Chroma 路径、检索参数。
+3. `app/main.py`（114 行）：FastAPI 应用入口，看路由如何注册。
+
+#### 第 1 步：数据模型和存储
+
+4. `app/models.py`（164 行）：`VideoContent`、收藏夹、视频缓存、聊天记录等数据结构。
+5. `app/database.py`（85 行）：SQLite 连接和会话管理。
+
+#### 第 2 步：入库线
+
+6. `app/routers/knowledge.py`（1143 行，不要通读）：
+   - 先看 `get_rag_service()`（第 37 行），了解 RAGService 如何初始化。
+   - 再看 `_ingest_single_video()`（第 221 行）和 `_sync_folder()`（第 338 行），这是单个视频和整个收藏夹的入库流程。
+   - 需要跑通时再看 `build_knowledge_base()`（第 811 行）和 `ingest_single_video()`（第 1077 行）。
+7. `app/services/content_fetcher.py`（547 行）：获取视频字幕或正文，字幕不可用时调用 ASR。
+8. `app/services/asr.py`（438 行）：音频转文字。第一遍可以跳过，只记“没有字幕时的兜底”。
+9. `app/services/rag.py`（313 行）：
+   - `__init__`（第 25 行）：Embeddings、Chroma、TextSplitter 的初始化。
+   - `_build_metadata_document()`（第 63 行）：给标题、简介、UP 主单独建一条元信息文档，提升标题类问题的召回。
+   - `add_video_content()`（第 97 行）：切分、组装 `Document`、批量写入 Chroma。这是入库线的核心。
+10. `app/services/bilibili.py`（560 行）、`app/services/wbi.py`（115 行）：B 站接口和签名。只有数据源出问题时才需要细看。
+
+#### 第 3 步：问答线
+
+11. `app/routers/chat.py`（859 行，按函数跳读）：
+    - `ask_question_stream()`（第 770 行）：流式问答入口。
+    - `_prepare_messages()`（第 550 行）：检索、融合、拼提示词的主流程。
+    - `_keyword_search_docs()`（第 338 行）：关键词检索。
+    - `_build_rag_messages()`（第 104 行）：RAG 提示词模板。
+    - `search_videos()`（第 838 行）：单独的检索接口，适合先用它调试。
+12. `app/services/rag.py` 的 `search()`（第 199 行）：MMR 检索，失败时降级为相似度检索。
+13. `app/services/retrieval.py`（195 行）：
+    - `extract_keywords()`（第 22 行）：中文关键词抽取，没有引入分词库。
+    - `keyword_score()`（第 60 行）：标题、UP 主、简介、正文的加权打分。
+    - `merge_ranked_documents()`（第 135 行）：RRF 融合多路结果，并限制每个视频的命中数量，保证来源多样性。
+14. 回到 `chat.py`：看 `_build_rag_messages` 之后如何调用 LLM、如何流式返回、如何生成 sources。
+
+#### 第 4 步：外围功能
+
+15. `app/routers/favorites.py`（408 行）：收藏夹管理。
+16. `app/routers/auth.py`（209 行）：登录和用户。
+17. `app/services/markdown_export.py`（143 行）：导出笔记。
+18. `frontend/`：前端代码，第一遍不用读。
+
+### 2.5 练手改造
+
+- 把 B 站数据源换成你本地的产品手册目录，保留“文档 → 切分 → Embedding → Chroma → 检索 → 回答”的主链路。
+- 保留 metadata 里的来源和分块信息，让回答能给出处。
+- 准备 20 个售后场景问题，记录检索失败、答非所问、引用错误的情况。
+- 如果只想练 RAG，可以跳过 B 站登录、WBI 签名和 ASR，直接用本地文本导入。
+
+### 2.6 注意
+
+- 它用的是 LangChain 0.3.x，API 写法和最新的 1.x 有差异；RAG 概念可以迁移，但代码不能直接照抄到 1.x 项目。
+- ASR 依赖 ffmpeg 和 DashScope，环境配置会增加时间；第一遍可以先不跑 ASR。
+- 回答生成没有用完整的 LangChain Chain，而是自己拼 prompt 调 OpenAI SDK。这本身是一个值得学习的工程取舍。
+
+## 三、项目二：shopkeeper-agent
+
+### 3.1 基本信息
+
+- 仓库：https://github.com/didilili/shopkeeper-agent
+- Star：468；许可证：MIT；最近更新：2026-10-14。
+- 业务：电商数仓自然语言问数（Text2SQL Agent）。
+- 技术栈：LangChain 1.2.15 + LangGraph 1.1.6 + FastAPI + Qdrant + Elasticsearch + MySQL + TEI/BGE Embedding + React + SSE。
+- 代码规模：`app/` 下 65 个 Python 文件，约 3100 行。
+
+### 3.2 业务链路
+
+`app/agent/graph.py` 里定义的主流程：
+
+1. `extract_keywords`：从用户问题抽取关键词。
+2. `recall_column`、`recall_value`、`recall_metric`：三路并行召回字段、字段取值、业务指标。
+3. `merge_retrieved_info`：合并三路结果，整理成表结构和指标上下文。
+4. `filter_table`、`filter_metric`：过滤候选表和指标。
+5. `add_extra_context`：补充当前日期、数据库方言和版本。
+6. `generate_sql`：生成候选 SQL。
+7. `validate_sql`：校验 SQL。
+8. `correct_sql`：校验失败时修正 SQL。
+9. `run_sql`：执行 SQL，流式返回结果。
+
+### 3.3 LangChain 和 LangGraph 用在哪些地方
+
+- `StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)`：把状态和运行时依赖分开。
+- `add_node` / `add_edge` / `add_conditional_edges`：注册节点、连边、根据 `state["error"]` 选择执行或修正分支。
+- `graph.astream(..., stream_mode="custom")`：节点通过 `runtime.stream_writer` 写出进度，服务层转成 SSE。
+- LangChain 负责封装 LLM（DeepSeek）和 Embedding（HuggingFace/TEI）调用。
+- 检索层用 Qdrant 做字段和指标向量召回，用 Elasticsearch 做字段取值全文检索；这不是普通的文档问答 RAG，而是面向数据库元数据的检索。
+
+### 3.4 源码阅读顺序（重点）
+
+#### 第 0 步：先跑起来
+
+1. `README.md`：环境要求、依赖组件、启动方式。
+2. `pyproject.toml`：确认 LangChain、LangGraph、FastAPI、Qdrant、Elasticsearch 等依赖。
+3. `app/conf/app_config.py`（121 行）：应用配置。
+4. `app/conf/meta_config.py`（61 行）：元数据知识库配置。
+5. `app/api/lifespan.py`（40 行）：启动和关闭时初始化哪些客户端。
+6. `app/api/dependencies.py`（111 行）：依赖注入，了解 Repository 如何组装。
+7. `app/api/routers/query_router.py`（35 行）：问数接口入口。
+
+#### 第 1 步：图骨架
+
+8. `app/agent/graph.py`（148 行）：最重要的一页。先看节点注册、边和条件分支，建立整体流程图。
+9. `app/agent/state.py`（79 行）：`DataAgentState` 的字段，就是各节点之间传递的数据。读后续节点时把这份状态放在旁边对照。
+10. `app/agent/context.py`（36 行）：`DataAgentContext`，保存 Qdrant、ES、MySQL 等外部依赖，不塞进 State。
+11. `app/agent/llm.py`（24 行）：LLM 初始化。
+
+#### 第 2 步：按执行顺序读节点
+
+建议严格按图执行顺序读，每读完一个节点，回到 `state.py` 看它新增或修改了哪些字段。
+
+12. `app/agent/nodes/extract_keywords.py`（55 行）：关键词抽取。
+13. `app/agent/nodes/recall_column.py`（71 行）：字段向量召回。
+14. `app/agent/nodes/recall_value.py`（69 行）：字段取值全文召回。
+15. `app/agent/nodes/recall_metric.py`（71 行）：指标向量召回。
+    - 这三个节点是并行的，可以只精读 `recall_column`，另外两个对比差异即可。
+16. `app/agent/nodes/merge_retrieved_info.py`（158 行）：最大的节点，负责合并、去重、整理成表结构和指标上下文。重点看它如何把召回结果转成提示词可消费的结构。
+17. `app/agent/nodes/filter_table.py`（69 行）：过滤候选表。
+18. `app/agent/nodes/filter_metric.py`（64 行）：过滤候选指标。
+19. `app/agent/nodes/add_extra_context.py`（45 行）：补充日期、星期、季度、数据库方言和版本。
+20. `app/agent/nodes/generate_sql.py`（70 行）：生成 SQL。
+21. `app/agent/nodes/validate_sql.py`（45 行）：校验 SQL，设置 `state["error"]`。
+22. `app/agent/nodes/correct_sql.py`（78 行）：只有校验失败才走这个分支，看它如何根据错误信息修正。
+23. `app/agent/nodes/run_sql.py`（36 行）：执行 SQL 并输出结果。
+
+#### 第 3 步：服务层和数据访问
+
+24. `app/services/query_service.py`（70 行）：创建 State 和 Context，调用 `graph.astream`，把节点进度包装成 SSE。这是“API 层如何驱动 LangGraph”的入口。
+25. `app/repositories/qdrant/column_qdrant_repository.py`（64 行）、`metric_qdrant_repository.py`（67 行）：向量召回。
+26. `app/repositories/es/value_es_repository.py`（75 行）：字段取值全文检索。
+27. `app/repositories/mysql/meta/meta_mysql_repository.py`（91 行）：元数据补全。
+28. `app/repositories/mysql/dw/dw_mysql_repository.py`（54 行）：真实数仓连接和方言信息。
+29. `app/scripts/build_meta_knowledge.py`（82 行）：元数据知识库如何构建、如何写入 Qdrant/ES/MySQL。
+30. `app/services/meta_knowledge_service.py`（288 行）：元数据知识服务，第一遍可以只扫函数名。
+
+#### 第 4 步：提示词、模型和客户端
+
+31. `app/prompt/`：SQL 生成、过滤、修正等提示词。
+32. `app/models/`、`app/entities/`：数据库模型和领域对象。
+33. `app/clients/`：Qdrant、ES、MySQL、Embedding 客户端。只在启动失败或连接问题时细看。
+34. `frontend/`：React 前端，第一遍不用读。
+
+### 3.5 练手改造
+
+- 把电商数仓的 schema 换成你的模拟订单、工单、退款表。
+- 准备售后问题，例如“上个月某产品退款最多的原因是什么”“哪些工单超时未处理”“华东区本周的退货率是多少”。
+- 增加只读 SQL 保护：只允许 `SELECT`，禁止 `INSERT`/`UPDATE`/`DELETE`，并加 `LIMIT`。
+- 增加缺参追问：用户没说时间范围或产品时，让 Agent 先提问，而不是猜。
+- 增加超时、SQL 执行失败和空结果的兜底提示。
+- 在 `run_sql` 前加人工确认节点，练习 LangGraph 的 interrupt 或人工介入。
+- 记录每个节点的耗时、失败原因和 token 用量，为后续评估做准备。
+
+### 3.6 注意
+
+- 它依赖 MySQL、Qdrant、Elasticsearch、TEI 几个组件，启动比 bilibili-rag 麻烦，先把依赖跑通再读代码。
+- 它用的是 LangChain 1.x 和 LangGraph 1.x，API 比 bilibili-rag 更接近当前版本。
+- 它的“检索”是面向数据库元数据的字段/指标/取值召回，不是文档 RAG；不要把它当成普通知识库项目。
+- Star 数不到 1000，但代码量小、节点清晰，适合作为 LangGraph 入门到实战的过渡项目。
+
+## 四、两个项目对比与练习顺序
+
+| 对比项 | bilibili-rag | shopkeeper-agent |
+| --- | --- | --- |
+| 核心场景 | 视频/文档知识库问答 | 电商数仓自然语言问数 |
+| 主要学习点 | 切分、Embedding、Chroma、MMR、混合检索、RRF | LangGraph 状态图、工具调用、SQL 生成与校验、SSE |
+| LangChain 版本 | 0.3.x | 1.x |
+| 后端代码量 | 约 5400 行 | 约 3100 行 |
+| 启动难度 | 中等，ASR 可跳过 | 较高，需要 MySQL/Qdrant/ES/TEI |
+| 建议使用阶段 | 第 2 周（10 月 19 日至 25 日） | 第 3 周（10 月 26 日至 11 月 1 日） |
+
+建议顺序：
+
+1. 先跟 bilibili-rag 跑通一条完整的 RAG 链路，再用本地产品手册做一个最小售后知识库，准备 20 个测试问题。
+2. 再跟 shopkeeper-agent 的 LangGraph 节点，把“查模拟订单”“查工单”做成工具接进售后助手，练习缺参追问、只读校验、超时和人工确认。
+3. 第 4 至 5 周把两条链路合并成一个可演示的售后工单助手，补权限、日志、评估和部署。
+4. 两个项目都只看后端核心链路，不要一开始读前端、爬虫细节和全部基础设施代码。
+
+## 五、如果还想更简单或更贴近 1000 Star
+
+- **LangChain-ReAct-Agent**：394 Star，约 650 行，LangChain + LangGraph + Chroma + Streamlit，做智能客服和报告生成，适合一天读完、先建立信心。
+- **ThinkRAG**：350 Star，约 2600 行，本地知识库问答，Streamlit + Chroma，比 bilibili-rag 更小。
+- **langchain4j-aideepin**：1383 Star，Java + LangChain4j 的 AI 应用平台，适合发挥你的 Java 经验，但代码量和系统复杂度都比上面两个大，不建议作为第一个练手项目。
+- **AgentChat**：921 Star，中文智能体平台，但 Python 代码约 4 万行，功能多、难度高，不符合“不要很难”的要求。
+
+## 六、参考链接
+
+- bilibili-rag：https://github.com/via007/bilibili-rag
+- shopkeeper-agent：https://github.com/didilili/shopkeeper-agent
+- LangChain-ReAct-Agent：https://github.com/lhh737/LangChain-ReAct-Agent
+- ThinkRAG：https://github.com/wzdavid/ThinkRAG
+- langchain4j-aideepin：https://github.com/moyangzhan/langchain4j-aideepin
+- AgentChat：https://github.com/Shy2593666979/AgentChat

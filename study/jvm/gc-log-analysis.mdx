@@ -1,0 +1,125 @@
+---
+title: "GC 日志逐段分析：从对象晋升到堆耗尽"
+description: "原日志与解释对照，观察晋升、连续 Full GC 和堆转储"
+---
+
+记录日期：2026 年 10 月 26 日。
+
+来源：完整原始日志。下方节选保持原始行不变，解释写在代码块外。
+
+**结论：** Serial GC、32MiB 堆；6 次 Young GC、6 次 Full GC。老年代逐渐填满，最后约 3 秒连续发生 6 次 Full GC，最终回收前后占用不变，随后堆转储并退出。GC 日志没有 OOM 异常原文，需与终端输出确认。
+
+## 1. 初始化：确认版本、回收器和堆大小
+
+```log
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc     ] Using Serial
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Version: 21.0.12.1 (release)
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Memory: 24576M
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Compressed Oops: Enabled (Zero based)
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Heap Min Capacity: 32M
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Heap Initial Capacity: 32M
+[2026-10-26T15:01:03.171+0800][0.005s][info][gc,init] Heap Max Capacity: 32M
+```
+`Using Serial`：串行收集器。初始和最大堆都是 32MiB；`Memory: 24576M` 是 JVM 看到的系统内存，不是堆大小。Compressed Oops 表示压缩对象引用已启用。
+
+## 2. 初期：Young GC 可以回收临时对象
+
+```log
+[2026-10-26T15:01:03.300+0800][0.135s][info][gc          ] GC(0) Pause Young (Allocation Failure) 9M->3M(30M) 2.521ms
+[2026-10-26T15:01:03.318+0800][0.153s][info][gc          ] GC(1) Pause Young (Allocation Failure) 12M->4M(30M) 2.248ms
+[2026-10-26T15:01:03.363+0800][0.197s][info][gc          ] GC(2) Pause Young (Allocation Failure) 12M->6M(30M) 2.434ms
+```
+以 GC(0) 为例：
+
+| 字段 | 含义 |
+|---|---|
+| 0.135s | JVM 启动后约 0.135 秒 |
+| GC(0) | 第 0 号 GC 事件，不是 YGC 累计计数 |
+| Pause Young | 新生代 GC，会暂停应用线程 |
+| Allocation Failure | 内存分配失败，触发 GC；不等于已经 OOM |
+| 9M→3M | 回收前后整个堆的已使用量，按整数显示 |
+| (30M) | Serial 此处统计的容量，不含备用 To Survivor，并经整数显示 |
+| 2.521ms | 本次 GC 暂停时间 |
+
+前 3 次回收释放了较多空间。启动阶段也会创建临时对象，不能把它们都当作示例数组。
+
+## 3. 运行约 8 秒：Eden 清空，但对象进入老年代
+
+```log
+[2026-10-26T15:01:11.403+0800][8.237s][info][gc,heap     ] GC(3) DefNew: 9447K(9792K)->1025K(9792K) Eden: 8359K(8704K)->0K(8704K) From: 1088K(1088K)->1025K(1088K)
+[2026-10-26T15:01:11.403+0800][8.237s][info][gc,heap     ] GC(3) Tenured: 5426K(21888K)->13676K(21888K)
+[2026-10-26T15:01:11.403+0800][8.237s][info][gc          ] GC(3) Pause Young (Allocation Failure) 14M->14M(30M) 6.004ms
+```
+Eden 从 8359K 降到 0K，但老年代从 5426K 增到 13676K。整个堆汇总为 14M→14M：新生代中的大量存活对象主要被晋升，空间搬了位置，没有明显释放。汇总的 M 有整数精度，14M→14M 不等于精确到字节完全不变。
+
+## 4. 运行约 16 秒：老年代几乎满了
+
+```log
+[2026-10-26T15:01:19.443+0800][16.277s][info][gc,heap     ] GC(4) Tenured: 13676K(21888K)->21869K(21888K)
+[2026-10-26T15:01:19.443+0800][16.277s][info][gc          ] GC(4) Pause Young (Allocation Failure) 22M->22M(30M) 3.643ms
+```
+老年代剩余 `21888 − 21869 = 19KiB`，几乎无法再接纳存活对象。此时整体用量约 22MiB；新生代仍有空间，所以还不是整个堆立即耗尽。
+
+## 5. 运行约 24 秒：Young GC 无收益，转向 Full GC
+
+```log
+[2026-10-26T15:01:27.479+0800][24.313s][info][gc          ] GC(5) Pause Young (Allocation Failure) 30M->30M(30M) 0.220ms
+[2026-10-26T15:01:27.499+0800][24.333s][info][gc             ] GC(6) Pause Full (Allocation Failure) 30M->28M(30M) 20.018ms
+```
+新生代回收后仍约 30MiB，随后因分配失败触发 Full GC，只降到约 28MiB。它暂时腾出空间，但大部分对象仍存活。
+
+Full GC 的四个阶段在原日志中也可见：
+
+```log
+[2026-10-26T15:01:27.489+0800][24.323s][info][gc,phases      ] GC(6) Phase 1: Mark live objects 10.332ms
+[2026-10-26T15:01:27.491+0800][24.325s][info][gc,phases      ] GC(6) Phase 2: Compute new object addresses 1.786ms
+[2026-10-26T15:01:27.495+0800][24.329s][info][gc,phases      ] GC(6) Phase 3: Adjust pointers 3.685ms
+[2026-10-26T15:01:27.498+0800][24.333s][info][gc,phases      ] GC(6) Phase 4: Move objects 3.654ms
+```
+标记存活对象 → 计算新地址 → 调整引用 → 移动对象。这是 Serial 老年代标记整理的实际过程；整理不能回收仍然可达的对象。
+
+## 6. 最后约 3 秒：连续 6 次 Full GC
+
+```log
+[2026-10-26T15:01:27.499+0800][24.333s][info][gc             ] GC(6) Pause Full (Allocation Failure) 30M->28M(30M) 20.018ms
+[2026-10-26T15:01:28.525+0800][25.359s][info][gc             ] GC(7) Pause Full (Allocation Failure) 29M->28M(30M) 21.164ms
+[2026-10-26T15:01:29.545+0800][26.380s][info][gc             ] GC(8) Pause Full (Allocation Failure) 30M->29M(30M) 14.563ms
+[2026-10-26T15:01:29.558+0800][26.393s][info][gc             ] GC(9) Pause Full (Allocation Failure) 29M->29M(30M) 12.937ms
+[2026-10-26T15:01:30.571+0800][27.405s][info][gc             ] GC(10) Pause Full (Allocation Failure) 30M->30M(30M) 7.463ms
+[2026-10-26T15:01:30.576+0800][27.410s][info][gc             ] GC(11) Pause Full (Allocation Failure) 30M->30M(30M) 5.082ms
+```
+共 6 次，暂停合计约 81.23ms，最长 21.164ms。GC(8)/GC(9)、GC(10)/GC(11) 紧接发生，属于连续回收尝试，不能认为每次之间都成功创建了新数组。
+
+本例危险点是**回收收益越来越低、容量耗尽**，而非单次暂停很长；不能据此说这次已经出现几秒的 GC 暂停。
+
+最后一次详细值：
+
+```log
+[2026-10-26T15:01:30.576+0800][27.410s][info][gc,heap        ] GC(11) DefNew: 9216K(9792K)->9216K(9792K) Eden: 8192K(8704K)->8192K(8704K) From: 1024K(1088K)->1024K(1088K)
+[2026-10-26T15:01:30.576+0800][27.410s][info][gc,heap        ] GC(11) Tenured: 21542K(21888K)->21542K(21888K)
+```
+新生代 9216K→9216K，老年代 21542K→21542K，均未下降。可统计剩余空间为 `(9792 + 21888) − (9216 + 21542) = 922KiB`，小于下一个 1MiB 数组加数组头所需空间；各代空间也不能随意拼接分配。
+
+## 7. 堆转储与退出
+
+```log
+[2026-10-26T15:01:30.594+0800][27.428s][info][safepoint      ] Safepoint "HeapDumper", Time since last: 348917 ns, Reaching safepoint: 1083 ns, Cleanup: 1250 ns, At safepoint: 17483542 ns, Leaving safepoint: 4791 ns, Total: 17490666 ns
+[2026-10-26T15:01:30.595+0800][27.429s][info][gc,heap,exit   ] Heap
+[2026-10-26T15:01:30.595+0800][27.429s][info][gc,heap,exit   ]  def new generation   total 9792K, used 9452K [0x00000005a8800000, 0x00000005a92a0000, 0x00000005a92a0000)
+[2026-10-26T15:01:30.595+0800][27.429s][info][gc,heap,exit   ]  tenured generation   total 21888K, used 21542K [0x00000005a92a0000, 0x00000005aa800000, 0x00000005aa800000)
+[2026-10-26T15:01:30.595+0800][27.429s][info][gc,heap,exit   ]  Metaspace       used 9956K, committed 10176K, reserved 1114112K
+```
+HeapDumper 是堆转储相关安全点，本次约 17.49ms，不是又一次 GC。退出时老年代约 98%，新生代也接近满；元空间使用约 9.7MiB，没有显示元空间耗尽证据。
+
+结合自动 OOM dump 参数，这与 OOM 后留证流程吻合；单凭 HeapDumper 和退出行不能确认异常类型。
+
+## 8. 下一步如何定位和解决
+
+1. 查看终端/应用日志，确认是否为 `OutOfMemoryError: Java heap space`。
+2. 打开这次生成的 hprof，在 IDEA Biggest Objects 或 MAT Dominator Tree 查高 Retained 对象。
+3. 展开 ArrayList → elementData → byte[]，沿 GC Roots 确认是否来自 main 的 retained 引用。
+4. 对照代码：如果 List 无限保存数组，根因是对象持续保留；一次快照本身不证明业务泄漏。
+5. 按生命周期释放引用，或为缓存设置容量和淘汰。增加堆只能延后无限增长造成的耗尽；换回收器不能删除可达对象。
+6. 修复后以相近负载验证回收后占用趋于稳定，并比较暂停、错误率和接口延迟。
+
+**面试表达：** 日志显示老年代随着晋升持续增长，后期分配失败触发密集 Full GC，最后回收无收益。我会结合 OOM 原文和 heap dump，沿引用链找到持有者，判断对象生命周期是否合理，再修复增长源头并压测验证。

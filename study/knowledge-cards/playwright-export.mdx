@@ -1,0 +1,157 @@
+---
+title: "使用 Playwright 导出高清技术知识图"
+description: "视口、像素比、PNG/SVG/PDF 与导出流程"
+---
+
+## 一、核心原理
+
+HTML/CSS 可以用来制作技术知识图，Playwright 可以驱动浏览器渲染页面，并自动导出 PNG 或 PDF。
+
+整体流程：
+
+1. **AI**：整理技术知识，生成图文内容。
+    
+2. **HTML/CSS**：定义布局、颜色、卡片、文字、流程箭头等。
+    
+3. **Playwright**：打开 HTML 页面，控制截图范围和导出比例。
+    
+4. **导出文件**：生成 PNG、SVG（需单独生成或转换）或 PDF。
+    
+5. **归档**：将图片或文档保存到语雀。
+    
+
+关键点：Playwright 负责浏览器自动化和截图，不负责直接把 PNG 转换成真正的矢量图。
+
+## 二、导出的图片为什么会模糊？
+
+PNG 是位图，由一个个像素组成。图片是否清晰主要取决于：
+
+- **原始分辨率**：像素越多，通常越适合放大查看。
+    
+- **放大倍数**：放大超过原始像素承载能力后，容易出现模糊或锯齿。
+    
+- **字体大小**：文字太小，即使图片分辨率高，也可能难以阅读。
+    
+- **页面布局**：内容过于密集会影响阅读体验。
+    
+
+例如：
+
+|图片尺寸|适用场景|
+|---|---|
+|800 × 450|小图预览，不适合大幅放大|
+|1600 × 900|普通电脑查看|
+|3200 × 1800|高清查看、局部放大|
+
+以上是常见参考值，实际需求还取决于图片内容和显示尺寸。
+
+## 三、如何导出高清 PNG？
+
+### 1. 设置浏览器视口和设备像素比
+
+```
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+html_path = Path("knowledge.html").resolve()
+output_path = Path("knowledge.png").resolve()
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+
+    page = browser.new_page(
+        viewport={"width": 1600, "height": 900},
+        device_scale_factor=2
+    )
+
+    page.goto(html_path.as_uri(), wait_until="networkidle")
+
+    page.screenshot(
+        path=str(output_path),
+        full_page=True,
+        scale="device"
+    )
+
+    browser.close()
+```
+
+在页面内容高度不超过视口的情况下，通常可以导出约 3200 × 1800 像素的图片。`full_page=True` 会尝试截取整个页面，因此页面较高时，最终图片的高度可能超过 1800 像素。
+
+注意：
+
+- `device_scale_factor=2`：让浏览器以较高的设备像素比渲染。
+    
+- `scale="device"`：按设备像素导出截图。
+    
+- `full_page=True`：截取完整页面，而不只是当前视口。
+    
+- 如果页面依赖外部字体或图片，应先确认资源已加载完成。
+    
+
+### 2. `scale="css"` 和 `scale="device"` 的区别
+
+```
+page.screenshot(
+    path="knowledge.png",
+    scale="css"
+)
+```
+
+- `scale="css"`：通常每个 CSS 像素对应一个输出像素。
+    
+- `scale="device"`：按设备像素比输出，配合 `device_scale_factor=2`，通常能得到两倍宽高的图片。
+    
+
+例如，页面大小为 1600 × 900 CSS 像素：
+
+|设置|典型输出尺寸|
+|---|---|
+|`device_scale_factor=1` + `scale="css"`|1600 × 900|
+|`device_scale_factor=2` + `scale="device"`|3200 × 1800|
+
+## 四、PNG、SVG、PDF 怎么选？
+
+|格式|特点|适合场景|
+|---|---|---|
+|PNG|位图，兼容性好|语雀笔记、图片预览|
+|SVG|矢量图形可无损缩放|架构图、流程图、技术示意图|
+|PDF|适合阅读、打印和分享|长篇知识文档、正式资料|
+
+注意：将 PNG 放进 SVG 容器，并不会让它变清晰。要获得真正的矢量缩放效果，图形、文字等内容需要以矢量方式生成。
+
+## 五、针对技术学习笔记的推荐方案
+
+如果目标是让 AI 自动整理技术知识，并将知识图保存到语雀，可以采用以下策略：
+
+1. **优先保证内容清晰**：标题突出，正文文字不要太小。
+    
+2. **统一视觉风格**：固定字体、颜色、间距、卡片样式。
+    
+3. **采用高分辨率导出**：一般可以从 1600 CSS 像素宽、设备像素比 2 开始尝试。
+    
+4. **按内容决定画布大小**：横向架构图可以使用 16:9；长流程图可以使用纵向布局。
+    
+5. **保留 HTML/CSS 源文件**：方便后续修改和重复生成。
+    
+6. **需要极限放大时使用矢量方案**：例如直接生成 SVG，或使用支持矢量输出的绘图工具。
+    
+
+## 六、最终推荐工作流
+
+```
+输入技术主题
+    ↓
+AI 整理知识结构
+    ↓
+生成 HTML/CSS
+    ↓
+Playwright 自动渲染
+    ↓
+导出高清 PNG / PDF
+    ↓
+检查文字、布局和清晰度
+    ↓
+保存到语雀
+```
+
+**总结：** 对于个人技术学习，优先使用 HTML/CSS + Playwright 自动生成高清 PNG，简单、易自动化。如果经常需要大幅放大查看细节，再考虑直接生成 SVG 等矢量格式。

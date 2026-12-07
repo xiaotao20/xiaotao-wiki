@@ -1,0 +1,189 @@
+---
+title: "Mac 安装 Milvus 与常用命令"
+description: "向量数据库安装、启动、连接与排错"
+---
+
+记录日期：2026 年 10 月 14 日。
+
+适用范围：Mac 使用 Docker Desktop 安装 Milvus Standalone，供本地学习和 RAG 项目开发使用。
+
+当前实际进展：用户截图显示已下载安装脚本并尝试启动；下载镜像时因 `127.0.0.1:7890` 代理连接被拒绝而失败。尚未收到安装成功或代理问题已解决的确认。下面的步骤为操作参考。
+
+## 一、安装前准备
+
+安装并打开 [Docker Desktop](https://www.docker.com/products/docker-desktop/)。Apple Silicon 芯片选择 Apple Silicon 版本，Intel 芯片选择 Intel 版本。等待 Docker 引擎启动后检查：
+
+```bash
+docker version
+docker info
+```
+
+`docker version` 能显示 Client 和 Server 信息，说明可以连接 Docker 引擎。建议给 Docker 分配至少 4 个 CPU、8 GB 内存，并预留约 20 GB 磁盘空间；具体资源要求随 Milvus 版本和数据量变化。
+
+## 二、下载与安装
+
+使用独立目录存放脚本、配置和数据，目录路径不要包含空格：
+
+```bash
+mkdir -p ~/docker/milvus
+cd ~/docker/milvus
+
+curl -fL \
+  https://raw.githubusercontent.com/milvus-io/milvus/master/scripts/standalone_embed.sh \
+  -o standalone_embed.sh
+```
+
+查看脚本及镜像版本：
+
+```bash
+ls -lh
+grep -n 'MILVUS_IMAGE\|milvusdb/milvus:' standalone_embed.sh
+less standalone_embed.sh
+```
+
+`less` 按 `q` 退出。官方 `master` 脚本会更新，2026 年 10 月 14 日读取到的镜像是 `milvusdb/milvus:v3.0.3`，用户截图也是这个版本。不要将此版本理解为固定不变；跟课程学习时，应核对课程的服务端、SDK 和集成库版本。
+
+可先单独拉取镜像，便于区分网络问题和启动问题。下面的版本应与下载的脚本一致：
+
+```bash
+docker pull milvusdb/milvus:v3.0.3
+```
+
+启动安装：
+
+```bash
+bash standalone_embed.sh start
+```
+
+脚本使用 `sudo docker`，可能要求输入 Mac 登录密码。输入时终端不显示字符是正常现象。此方案使用内嵌 etcd 和本地存储，不需要额外启动独立的 etcd、MinIO 容器。
+
+## 三、确认启动成功
+
+```bash
+docker ps --filter name=milvus-standalone
+curl -f http://localhost:9091/healthz
+```
+
+启动脚本提示 `Start successfully.`，容器状态显示 `healthy`，且健康接口成功响应，说明服务已启动。首次启动时可能暂时显示 `health: starting`，可稍后再检查。
+
+| 用途 | 地址或位置 |
+| --- | --- |
+| Python、Java、LangChain 在 Mac 上连接 | `http://localhost:19530` |
+| 健康检查接口 | `http://localhost:9091/healthz` |
+| 容器名称 | `milvus-standalone` |
+| 本地持久化数据 | `~/docker/milvus/volumes/milvus` |
+| 自定义配置 | `~/docker/milvus/user.yaml` |
+| 内嵌 etcd 配置 | `~/docker/milvus/embedEtcd.yaml` |
+
+`19530` 是应用连接端口，不是管理网页。如果应用也运行在另一个 Docker 容器中，可以使用 `http://host.docker.internal:19530` 访问 Mac 的映射端口；该容器内的 `localhost` 指向容器自身。
+
+官方脚本默认映射端口到所有网络接口，且未配置认证。用于本地学习时，可在首次启动前把脚本中的 `-p 19530:19530` 改成 `-p 127.0.0.1:19530:19530`，另外两个端口同样添加 `127.0.0.1:` 前缀，仅允许本机访问。已有容器的端口映射不能通过普通重启修改。
+
+## 四、启动、停止与重启
+
+首次安装使用脚本；容器已经创建后，日常管理可以直接使用 Docker 命令，不依赖当前目录：
+
+```bash
+# 启动已有容器
+docker start milvus-standalone
+
+# 停止容器，保留数据
+docker stop milvus-standalone
+
+# 重启容器
+docker restart milvus-standalone
+```
+
+也可以在安装目录使用脚本：
+
+```bash
+cd ~/docker/milvus
+bash standalone_embed.sh start
+bash standalone_embed.sh stop
+bash standalone_embed.sh restart
+```
+
+脚本依赖当前目录中的配置和数据路径，使用它时应先进入安装目录。修改 `user.yaml` 后，需要重启使配置生效。
+
+## 五、常用查看命令
+
+| 需求 | 命令 |
+| --- | --- |
+| 查看运行中的容器 | `docker ps` |
+| 查看所有容器，含停止或退出的容器 | `docker ps -a` |
+| 只查看 Milvus 容器 | `docker ps -a --filter name=milvus-standalone` |
+| 查看已下载的 Milvus 镜像 | `docker images milvusdb/milvus` |
+| 查看最近 100 行日志 | `docker logs --tail 100 milvus-standalone` |
+| 持续查看新日志 | `docker logs --tail 100 -f milvus-standalone` |
+| 查看健康状态详情 | `docker inspect --format '{{json .State.Health}}' milvus-standalone` |
+| 查看完整容器配置 | `docker inspect milvus-standalone` |
+| 查看 CPU、内存等资源使用 | `docker stats milvus-standalone` |
+| 进入容器查看文件 | `docker exec -it milvus-standalone /bin/bash` |
+| 查看本地数据占用 | `du -sh ~/docker/milvus/volumes/milvus` |
+| 查看 Docker 磁盘占用 | `docker system df` |
+| 检查 19530 端口占用 | `lsof -nP -iTCP:19530 -sTCP:LISTEN` |
+| 检查 9091 端口占用 | `lsof -nP -iTCP:9091 -sTCP:LISTEN` |
+
+持续查看日志和资源时，按 `Control + C` 退出查看，不会停止容器。进入容器后输入 `exit` 返回 Mac 终端；如果镜像没有 Bash，可将 `/bin/bash` 换成 `/bin/sh`。
+
+## 六、Clash 代理与镜像下载排错
+
+### 本次截图中的错误
+
+```text
+connecting to 127.0.0.1:7890:
+connect: connection refused
+Failed to prepare the Milvus data directory.
+```
+
+原因：Docker 尝试连接 `127.0.0.1:7890` 代理，但当时连接被拒绝，镜像未能下载。最后的数据目录提示是前面失败的后续结果，不能据此认定目录权限有问题。
+
+### 查看 Clash 端口
+
+- Clash Verge / Clash Verge Rev：设置中查找“Clash 设置”或“混合端口”，具体名称随版本变化。
+- ClashX：菜单栏图标 → 配置 → 打开配置文件，查看 `mixed-port` 或 `port`。
+
+```yaml
+# HTTP 和 SOCKS 都可以使用这个混合端口
+mixed-port: 7890
+```
+
+如果端口分开设置：
+
+```yaml
+port: 7890
+socks-port: 7891
+```
+
+Docker 的 HTTP/HTTPS 代理使用 HTTP 端口或 Mixed 端口，不要填只有 SOCKS 协议的端口。
+
+查看系统代理配置、确认端口是否监听：
+
+```bash
+scutil --proxy
+lsof -nP -iTCP:7890 -sTCP:LISTEN
+```
+
+`scutil --proxy` 中关注 `HTTPProxy`、`HTTPPort`、`HTTPSProxy`、`HTTPSPort`；它只能说明系统配置，不能证明 Clash 正在运行。第二条命令没有输出，表示该端口没有监听程序。实际端口不是 7890 时，替换为真实端口。
+
+### 修复与重试
+
+1. 启动 Clash，核对真实 HTTP/Mixed 端口。
+2. 打开 Docker Desktop → Settings → Resources → Proxies，或版本对应的 Proxies 页面。
+3. 使用手动代理时，HTTP 和 HTTPS 代理通常都填写 `http://127.0.0.1:实际端口`。HTTPS 这一栏也使用 `http://`，它描述连接代理服务器的方式。
+4. 如果不用代理，关闭失效的手动代理；如果继承系统代理，还需检查 macOS 系统设置 → 网络 → 当前网络 → 详细信息 → 代理。
+5. 保存并应用设置，必要时重启 Docker Desktop，再执行 `docker pull` 和安装脚本。
+
+截图同时显示镜像源 `docker.unsee.tech`。修复代理后如果仍报此镜像源连接错误，可在 Docker Desktop → Settings → Docker Engine 的 `registry-mirrors` 中移除该地址，保留其他配置并应用，再重试。移除镜像源后仍需确保可以访问 Docker Hub。
+
+其他情况：无法连接 Docker daemon 时先打开 Docker Desktop；端口占用时用 `lsof` 检查；容器退出或一直不健康时先看 `docker logs` 和资源分配。Apple Silicon 遇到架构错误时，先核对该镜像版本是否提供 `linux/arm64`。
+
+## 七、数据与删除注意事项
+
+`docker stop` 和 `docker restart` 会保留数据。数据位于 Mac 的绑定目录中，不只是存在于容器内。
+
+不要把 `bash standalone_embed.sh delete` 当作停止命令：它会删除容器及安装目录中的数据和配置。删除或升级前先确认数据是否需要保留；不要直接替换镜像版本并假定旧数据一定兼容。
+
+官方脚本参考：[standalone_embed.sh](https://github.com/milvus-io/milvus/blob/master/scripts/standalone_embed.sh)。
+
+日志占用与清理参考：[Docker 日志清理与自动轮转](/study/web-deploy/docker-log-rotation)。建议创建容器时配置日志轮转，避免 Docker 日志持续增长。
