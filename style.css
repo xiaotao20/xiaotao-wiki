@@ -1,0 +1,165 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+/* Copy page 按钮组改为胶囊圆角 */
+[data-layout-item="page-actions"][data-component-item="button-group"],
+[data-layout-item="page-actions"][data-component-item="button-group"]::after {
+  border-radius: 9999px;
+}
+
+/* 代码字体 */
+code, pre, kbd, samp {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+}
+
+/* 正文与标题颜色 */
+body, #content {
+  color: #030710;
+}
+
+.dark body, .dark #content {
+  color: #ffffff;
+}
+
+/* 提示块配色 */
+[data-callout-type] :is(h1, h2, h3, h4) {
+  color: inherit !important;
+}
+
+[data-callout-type="note"] {
+  background-color: #e0edf8 !important;
+  border-color: #7ba3c9 !important;
+}
+
+[data-callout-type="note"] [data-component-part="callout-content"],
+[data-callout-type="note"] [data-component-part="callout-content"] * {
+  color: #1e3a52 !important;
+}
+
+[data-callout-type="note"] [data-component-part="callout-icon"] svg {
+  color: #2c5282 !important;
+}
+
+.dark [data-callout-type="note"] {
+  background-color: #2a3f5f !important;
+  border-color: #3d5a80 !important;
+}
+
+.dark [data-callout-type="note"] [data-component-part="callout-content"],
+.dark [data-callout-type="note"] [data-component-part="callout-content"] *,
+.dark [data-callout-type="note"] [data-component-part="callout-icon"] svg {
+  color: #d6eeff !important;
+}
+
+[data-callout-type="tip"],
+[data-callout-type="check"] {
+  background-color: #d4e8a8 !important;
+  border-color: #8da042 !important;
+}
+
+[data-callout-type="tip"] [data-component-part="callout-content"],
+[data-callout-type="tip"] [data-component-part="callout-content"] *,
+[data-callout-type="check"] [data-component-part="callout-content"],
+[data-callout-type="check"] [data-component-part="callout-content"] * {
+  color: #2d3319 !important;
+}
+
+[data-callout-type="tip"] [data-component-part="callout-icon"] svg,
+[data-callout-type="check"] [data-component-part="callout-icon"] svg {
+  color: #5a6b1f !important;
+}
+
+.dark [data-callout-type="tip"],
+.dark [data-callout-type="check"] {
+  background-color: #2e3900 !important;
+  border-color: #6e8900 !important;
+}
+
+.dark [data-callout-type="tip"] [data-component-part="callout-content"],
+.dark [data-callout-type="tip"] [data-component-part="callout-content"] *,
+.dark [data-callout-type="check"] [data-component-part="callout-content"],
+.dark [data-callout-type="check"] [data-component-part="callout-content"] * {
+  color: #c3e796 !important;
+}
+
+.dark [data-callout-type="tip"] [data-component-part="callout-icon"] svg,
+.dark [data-callout-type="check"] [data-component-part="callout-icon"] svg {
+  color: #c3e796 !important;
+}
+
+[data-callout-type="info"] {
+  background-color: #fafafa !important;
+  border-color: #d1d5db !important;
+}
+
+[data-callout-type="info"] [data-component-part="callout-content"],
+[data-callout-type="info"] [data-component-part="callout-content"] * {
+  color: #374151 !important;
+}
+
+[data-callout-type="info"] [data-component-part="callout-icon"] svg {
+  color: #6b7280 !important;
+}
+
+.dark [data-callout-type="info"] {
+  background-color: #27272a !important;
+  border-color: #52525b !important;
+}
+
+.dark [data-callout-type="info"] [data-component-part="callout-content"],
+.dark [data-callout-type="info"] [data-component-part="callout-content"] *,
+.dark [data-callout-type="info"] [data-component-part="callout-icon"] svg {
+  color: #d4d4d8 !important;
+}
+
+[data-callout-type="warning"] {
+  background-color: #fef3c7 !important;
+  border-color: #d97706 !important;
+}
+
+[data-callout-type="warning"] [data-component-part="callout-content"],
+[data-callout-type="warning"] [data-component-part="callout-content"] * {
+  color: #78350f !important;
+}
+
+[data-callout-type="warning"] [data-component-part="callout-icon"] svg {
+  color: #b45309 !important;
+}
+
+.dark [data-callout-type="warning"] {
+  background-color: #5c3a0e !important;
+  border-color: #b45309 !important;
+}
+
+.dark [data-callout-type="warning"] [data-component-part="callout-content"],
+.dark [data-callout-type="warning"] [data-component-part="callout-content"] *,
+.dark [data-callout-type="warning"] [data-component-part="callout-icon"] svg {
+  color: #fde68a !important;
+}
+
+[data-callout-type="danger"] {
+  background-color: #fce8e6 !important;
+  border-color: #c75a52 !important;
+}
+
+[data-callout-type="danger"] [data-component-part="callout-content"],
+[data-callout-type="danger"] [data-component-part="callout-content"] * {
+  color: #7d2a24 !important;
+}
+
+[data-callout-type="danger"] [data-component-part="callout-icon"] svg {
+  color: #b91c1c !important;
+}
+
+.dark [data-callout-type="danger"] {
+  background-color: rgb(239 68 68 / 0.15) !important;
+  border-color: rgb(239 68 68 / 0.4) !important;
+}
+
+.dark [data-callout-type="danger"] [data-component-part="callout-content"],
+.dark [data-callout-type="danger"] [data-component-part="callout-content"] * {
+  color: #fecaca !important;
+}
+
+.dark [data-callout-type="danger"] [data-component-part="callout-icon"] svg {
+  color: #fca5a5 !important;
+}

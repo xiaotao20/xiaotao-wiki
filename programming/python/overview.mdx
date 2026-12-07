@@ -1,0 +1,36 @@
+---
+title: "Python 概览"
+description: "Python 的特点、第一个程序和后续阅读路线。"
+---
+
+Python 是一门语法简洁的动态类型语言，常用于脚本、数据处理、Web 服务和人工智能。
+
+## 特点
+
+- **易读**：用缩进表示代码块，语法接近自然语言。
+- **动态类型**：变量不需要声明类型。
+- **生态丰富**：PyPI 上有大量第三方包。
+
+## 第一个程序
+
+```python
+def greet(name: str) -> str:
+    return f"你好，{name}！"
+
+print(greet("小陶"))
+```
+
+<Note>
+  示例使用 Python 3。类型标注是可选的，但推荐在协作代码中保留。
+</Note>
+
+## 继续阅读
+
+<Columns cols={2}>
+  <Card title="基础语法" icon="file-code" href="/programming/python/basics">
+    变量、容器、控制流和函数。
+  </Card>
+  <Card title="包管理" icon="package" href="/programming/python/packages">
+    虚拟环境与 pip 的常用操作。
+  </Card>
+</Columns>

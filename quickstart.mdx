@@ -1,47 +1,55 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "使用指南"
+description: "了解本站的结构、编写约定和本地预览方式。"
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
+这个页面说明本站的组织方式和维护方法。
 
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+## 站点结构
 
-## Prerequisites
+<Tabs>
+  <Tab title="编程">
+    分为 Java 和 Python 两个分类，每个分类包含概览、基础语法和常用主题。
+  </Tab>
+  <Tab title="人工智能">
+    大语言模型基础、提示词工程等内容。
+  </Tab>
+  <Tab title="笔记">
+    阅读笔记、效率方法等不属于技术分类的记录。
+  </Tab>
+</Tabs>
 
-Before you begin, you must have:
-
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
-
-## Get started
+## 本地预览
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="安装 Mintlify CLI">
+    需要 Node.js 18 或更高版本。
 
     ```bash
-    npm install your-package
+    npm i -g mint
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+  <Step title="启动预览">
+    在包含 `docs.json` 的目录下运行：
 
     ```bash
-    your-cli init
+    mint dev
     ```
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
-
-    ```bash
-    your-cli start
-    ```
+  <Step title="打开浏览器">
+    访问 `http://localhost:3000` 查看效果。
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## 编写约定
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+- 新增页面放在对应分类的目录下，例如 `programming/java/`。
+- 页面顶部只写 `title` 和 `description`，不使用 `icon` 字段。
+- 新页面需要在 `docs.json` 的 `navigation` 中登记，否则不会出现在侧边栏。
+- 主题为 aspen，顶部标签页划分「首页 / 编程 / 人工智能 / 笔记」，提示块使用 Note、Info、Warning、Check。
+- 首页入口用 `<Columns>` + `<Card>` 组织，卡片带上 `icon` 和 `cta`。
+- 站点内链接使用根路径，例如 `/programming/java/basics`。
+
+<Warning>
+  修改 `docs.json` 后运行 `mint validate` 检查配置，避免导航结构写错导致页面不可达。
+</Warning>

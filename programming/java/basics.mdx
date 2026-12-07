@@ -1,0 +1,60 @@
+---
+title: "Java 基础语法"
+description: "变量、基本类型、控制流和类的写法。"
+---
+
+## 变量与类型
+
+Java 是静态类型语言，变量声明时必须指定类型。
+
+| 类型 | 含义 | 示例 |
+| --- | --- | --- |
+| `int` | 32 位整数 | `int age = 18;` |
+| `long` | 64 位整数 | `long total = 10_000L;` |
+| `double` | 双精度浮点数 | `double price = 9.9;` |
+| `boolean` | 布尔值 | `boolean ok = true;` |
+| `String` | 字符串（引用类型） | `String name = "小陶";` |
+
+局部变量也可以用 `var` 让编译器推断类型：
+
+```java
+var names = new ArrayList<String>();
+```
+
+## 控制流
+
+```java
+int score = 86;
+
+if (score >= 90) {
+    System.out.println("优秀");
+} else if (score >= 60) {
+    System.out.println("及格");
+} else {
+    System.out.println("不及格");
+}
+
+for (int i = 0; i < 3; i++) {
+    System.out.println(i);
+}
+```
+
+## 类与方法
+
+```java
+public class Counter {
+    private int count = 0;
+
+    public void increment() {
+        count++;
+    }
+
+    public int getCount() {
+        return count;
+    }
+}
+```
+
+<Check>
+  字段使用 `private`，通过方法暴露行为，是 Java 封装的常见做法。
+</Check>

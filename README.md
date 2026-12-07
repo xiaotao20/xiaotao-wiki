@@ -1,55 +1,61 @@
-# Mintlify Starter Kit
+# Tao
 
-Use the starter kit to get your docs deployed and ready to customize.
+Tao 的个人知识库文档站，基于 [Mintlify](https://mintlify.com) 构建，记录编程、人工智能和日常笔记。
 
-Click the green **Use this template** button at the top of this repo to copy the Mintlify starter kit. The starter kit contains examples with
+站点的视觉与交互参考了 [LangChain 文档](https://docs.langchain.com/oss/python/langchain/overview) 的实现方式：主题 `aspen`、顶部标签页导航、深海军蓝配色、Inter / Inter Tight 字体，以及自定义的提示块配色。
 
-- Guide pages
-- Navigation
-- Customizations
-- API reference pages
-- Use of popular components
+## 内容分类
 
-**[Follow the full quickstart guide](https://starter.mintlify.com/quickstart)**
+导航按顶部标签分为四个部分：
 
-## AI-assisted writing
+- **首页**：入口介绍和使用指南
+- **编程**：Java、Python 的学习笔记和代码示例
+- **人工智能**：大语言模型基础、提示词工程
+- **笔记**：阅读笔记、效率方法
 
-Set up your AI coding tool to work with Mintlify:
+## 技术实现
+
+- **框架**：Mintlify，页面为带 YAML frontmatter 的 MDX 文件
+- **主题**：`aspen`（仅 v1，不配置 `themeVersion`）
+- **配色**：主色 `#161F34`，浅色 `#7FC8FF`，深色 `#006DDD`；背景浅色 `#FFFFFF`、深色 `#030710`
+- **字体**：正文 Inter，标题 Inter Tight，代码 IBM Plex Mono
+- **导航**：`docs.json` 中的 `navigation.tabs` 定义顶部标签，每个标签下用 `groups` 组织侧边栏
+- **自定义样式**：根目录的 `style.css` 会被自动加载，包含 Copy page 胶囊圆角、代码字体和提示块配色
+
+## 本地开发
+
+安装 [Mintlify CLI](https://www.npmjs.com/package/mint)：
 
 ```bash
-npx skills add https://mintlify.com/docs
-```
-
-This command installs Mintlify's documentation skill for your configured AI tools like Claude Code, Cursor, Windsurf, and others. The skill includes component reference, writing standards, and workflow guidance.
-
-See the guides for [Claude Code](https://www.mintlify.com/docs/guides/claude-code), [Codex](https://www.mintlify.com/docs/guides/codex), [Cursor](https://www.mintlify.com/docs/guides/cursor), and [Devin Desktop](https://www.mintlify.com/docs/guides/devin-desktop) for tool-specific setup.
-
-## Development
-
-Install the [Mintlify CLI](https://www.npmjs.com/package/mint) to preview your documentation changes locally. To install, use the following command:
-
-```
 npm i -g mint
 ```
 
-Run the following command at the root of your documentation, where your `docs.json` is located:
+在仓库根目录（`docs.json` 所在目录）启动预览：
 
-```
+```bash
 mint dev
 ```
 
-View your local preview at `http://localhost:3000`.
+访问 `http://localhost:3000` 查看效果。提交前建议运行：
 
-## Publishing changes
+```bash
+mint validate
+mint broken-links
+```
 
-Install our GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app) to propagate changes from your repo to your deployment. Changes are deployed to production automatically after pushing to the default branch.
+## 目录约定
 
-## Need help?
+- 页面路径即 URL，例如 `programming/java/basics.mdx` 对应 `/programming/java/basics`
+- 新增页面需登记到 `docs.json` 的 `navigation`，否则不会出现在侧边栏
+- 编程内容放在 `programming/`，AI 内容放在 `ai/`，其他笔记放在 `notes/`
+- 页面 frontmatter 只写 `title` 和 `description`，不使用 `icon` 字段
 
-### Troubleshooting
+## 发布
 
-- If your dev environment isn't running: Run `mint update` to ensure you have the most recent version of the CLI.
-- If a page loads as a 404: Make sure you are running in a folder with a valid `docs.json`.
+推送到默认分支后，Mintlify 的 GitHub App 会自动部署。
 
-### Resources
-- [Mintlify documentation](https://mintlify.com/docs)
+## 资源
+
+- [LangChain 文档（参考来源）](https://docs.langchain.com/oss/python/langchain/overview)
+- [Mintlify 文档](https://mintlify.com/docs)
+- [Mintlify 组件](https://mintlify.com/docs/components)

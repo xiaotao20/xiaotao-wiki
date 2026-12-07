@@ -1,0 +1,59 @@
+---
+title: "Python 包管理"
+description: "用 venv 隔离环境，用 pip 安装和管理依赖。"
+---
+
+## 虚拟环境
+
+<Steps>
+  <Step title="创建环境">
+    ```bash
+    python -m venv .venv
+    ```
+  </Step>
+  <Step title="激活环境">
+    macOS 和 Linux：
+
+    ```bash
+    source .venv/bin/activate
+    ```
+
+    Windows PowerShell：
+
+    ```powershell
+    .venv\Scripts\Activate.ps1
+    ```
+  </Step>
+  <Step title="确认激活">
+    ```bash
+    which python
+    ```
+
+    输出应指向项目目录下的 `.venv`。
+  </Step>
+</Steps>
+
+## 安装依赖
+
+```bash
+pip install requests
+```
+
+导出和恢复依赖：
+
+```bash
+pip freeze > requirements.txt
+pip install -r requirements.txt
+```
+
+<Warning>
+  不要在系统全局环境里用 `sudo pip install`，它可能破坏系统自带的 Python。始终先创建并激活虚拟环境。
+</Warning>
+
+## 常见问题
+
+<AccordionGroup>
+  <Accordion title="虚拟环境和 conda 有什么区别？">
+    `venv` 是 Python 标准库自带的轻量方案，只隔离 Python 包；conda 还能管理 Python 版本和非 Python 依赖，适合数据科学场景。
+  </Accordion>
+</AccordionGroup>

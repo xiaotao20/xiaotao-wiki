@@ -1,0 +1,81 @@
+---
+title: "Java 集合"
+description: "List、Set、Map 三种常用集合的用法。"
+---
+
+Java 集合框架位于 `java.util` 包中，最常用的是 `List`、`Set` 和 `Map`。
+
+## 接口关系
+
+```mermaid
+flowchart TD
+    C[Collection] --> L[List]
+    C --> S[Set]
+    L --> AL[ArrayList]
+    L --> LL[LinkedList]
+    S --> HS[HashSet]
+    S --> TS[TreeSet]
+    M[Map] --> HM[HashMap]
+    M --> TM[TreeMap]
+```
+
+<Note>
+  `Map` 不属于 `Collection` 接口，它单独表示键值对集合。
+</Note>
+
+<Tabs>
+  <Tab title="List">
+    有序、可重复的集合。
+
+    ```java
+    List<String> fruits = new ArrayList<>();
+    fruits.add("苹果");
+    fruits.add("香蕉");
+    fruits.add("苹果");
+
+    System.out.println(fruits.get(0)); // 苹果
+    ```
+  </Tab>
+  <Tab title="Set">
+    不重复的集合。
+
+    ```java
+    Set<String> tags = new HashSet<>();
+    tags.add("java");
+    tags.add("java"); // 重复元素不会被加入
+
+    System.out.println(tags.size()); // 1
+    ```
+  </Tab>
+  <Tab title="Map">
+    键值对集合，键唯一。
+
+    ```java
+    Map<String, Integer> ages = new HashMap<>();
+    ages.put("小陶", 18);
+    ages.put("小明", 20);
+
+    for (Map.Entry<String, Integer> e : ages.entrySet()) {
+        System.out.println(e.getKey() + "：" + e.getValue());
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## 如何选择
+
+<AccordionGroup>
+  <Accordion title="什么时候用 List？">
+    需要保持元素顺序、允许重复时使用，例如待办列表。
+  </Accordion>
+  <Accordion title="什么时候用 Set？">
+    需要去重或快速判断元素是否存在时使用，例如标签集合。
+  </Accordion>
+  <Accordion title="什么时候用 Map？">
+    需要通过一个键快速找到对应值时使用，例如按名字查找年龄。
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+  声明时接口类型写在左边（如 `List`），具体实现写在右边（如 `ArrayList`），以后替换实现更方便。
+</Note>

@@ -1,0 +1,62 @@
+---
+title: "Python 基础语法"
+description: "变量、常用容器、控制流和函数的写法。"
+---
+
+## 变量与类型
+
+Python 变量不需要声明类型，赋值即创建。
+
+```python
+name = "小陶"       # str
+age = 18           # int
+height = 1.75      # float
+is_student = True  # bool
+```
+
+## 常用容器
+
+| 容器 | 写法 | 特点 |
+| --- | --- | --- |
+| 列表 list | `[1, 2, 3]` | 有序、可变 |
+| 元组 tuple | `(1, 2, 3)` | 有序、不可变 |
+| 字典 dict | `{"a": 1}` | 键值对 |
+| 集合 set | `{1, 2, 3}` | 元素不重复 |
+
+## 控制流
+
+```python
+score = 86
+
+if score >= 90:
+    print("优秀")
+elif score >= 60:
+    print("及格")
+else:
+    print("不及格")
+
+for i in range(3):
+    print(i)
+```
+
+## 列表推导式
+
+```python
+numbers = [1, 2, 3, 4, 5]
+squares = [n * n for n in numbers]
+print(squares)  # [1, 4, 9, 16, 25]
+```
+
+## 函数
+
+```python
+def add(a: int, b: int) -> int:
+    """返回两个数之和。"""
+    return a + b
+
+print(add(1, 2))
+```
+
+<Check>
+  用 `python -m venv` 为每个项目创建独立环境，避免依赖互相影响，详见[包管理](/programming/python/packages)。
+</Check>

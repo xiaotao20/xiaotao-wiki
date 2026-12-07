@@ -1,0 +1,55 @@
+---
+title: "媒体示例"
+description: "演示图片和视频在站点中的显示效果。"
+---
+
+这个页面演示在 Wiki 中插入图片和视频的效果，确认没问题后可以在其他页面照此使用。
+
+## 图片
+
+图片放在 `images/` 目录，用根路径引用。单张图片会显示在带边框的图框中，点击可放大：
+
+<Frame caption="Wiki 的内容结构示意">
+  <img src="/images/wiki-structure.svg" alt="Wiki 内容结构：编程、人工智能、笔记三个分类" />
+</Frame>
+
+```mdx
+<Frame caption="说明文字">
+  <img src="/images/wiki-structure.svg" alt="图片描述" />
+</Frame>
+```
+
+## 视频
+
+视频可以放在 `videos/` 目录，用 HTML 的 `<video>` 标签播放，带播放控件：
+
+<video controls className="w-full aspect-video rounded-xl" src="/videos/demo.mp4">
+  你的浏览器不支持视频播放。
+</video>
+
+```html
+<video controls className="w-full aspect-video rounded-xl" src="/videos/demo.mp4">
+  你的浏览器不支持视频播放。
+</video>
+```
+
+## 自动播放的循环视频
+
+加上 `autoPlay muted loop playsInline` 后会静音循环播放，适合短小的演示，比 GIF 体积更小：
+
+<video autoPlay muted loop playsInline className="w-full aspect-video rounded-xl" src="/videos/demo.mp4">
+  你的浏览器不支持视频播放。
+</video>
+
+<Note>
+  长视频建议上传到 YouTube、Vimeo 或 Loom 后用 iframe 嵌入，避免拖慢页面加载：
+
+```html
+<iframe
+  className="w-full aspect-video rounded-xl"
+  src="https://www.youtube.com/embed/视频ID"
+  title="视频标题"
+  allowFullScreen
+></iframe>
+```
+</Note>

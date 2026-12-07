@@ -1,0 +1,30 @@
+<svg width="960" height="420" viewBox="0 0 960 420" fill="none" xmlns="http://www.w3.org/2000/svg" font-family="Inter, 'PingFang SC', 'Helvetica Neue', Arial, sans-serif">
+  <rect x="0.5" y="0.5" width="959" height="419" rx="20" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="480" y="66" text-anchor="middle" fill="#161F34" font-size="28" font-weight="700">Wiki 内容结构</text>
+
+  <g>
+    <rect x="70" y="112" width="250" height="176" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <rect x="94" y="136" width="48" height="48" rx="12" fill="#EAF2FF"/>
+    <text x="118" y="169" text-anchor="middle" fill="#006DDD" font-size="20" font-weight="700">&lt;/&gt;</text>
+    <text x="94" y="222" fill="#161F34" font-size="22" font-weight="700">编程</text>
+    <text x="94" y="252" fill="#64748B" font-size="16">Java · Python</text>
+  </g>
+
+  <g>
+    <rect x="355" y="112" width="250" height="176" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <rect x="379" y="136" width="48" height="48" rx="12" fill="#EAF2FF"/>
+    <text x="403" y="169" text-anchor="middle" fill="#006DDD" font-size="18" font-weight="700">AI</text>
+    <text x="379" y="222" fill="#161F34" font-size="22" font-weight="700">人工智能</text>
+    <text x="379" y="252" fill="#64748B" font-size="16">大模型 · 提示词</text>
+  </g>
+
+  <g>
+    <rect x="640" y="112" width="250" height="176" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <rect x="664" y="136" width="48" height="48" rx="12" fill="#EAF2FF"/>
+    <text x="688" y="169" text-anchor="middle" fill="#006DDD" font-size="20" font-weight="700">≡</text>
+    <text x="664" y="222" fill="#161F34" font-size="22" font-weight="700">笔记</text>
+    <text x="664" y="252" fill="#64748B" font-size="16">阅读 · 效率</text>
+  </g>
+
+  <text x="480" y="352" text-anchor="middle" fill="#64748B" font-size="16">顶部标签页分别组织三类内容</text>
+</svg>
