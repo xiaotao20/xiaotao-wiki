@@ -1,119 +1,359 @@
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap');
 
-/* Copy page 按钮组改为胶囊圆角 */
-[data-layout-item="page-actions"][data-component-item="button-group"],
-[data-layout-item="page-actions"][data-component-item="button-group"]::after {
-  border-radius: 9999px;
+/* =========================================================
+   Tao Wiki — 深空极光青蓝 (Aurora Cyan) 设计系统
+   ========================================================= */
+
+:root {
+  --tao-accent: #0284c7;
+  --tao-accent-2: #6366f1;
+  --tao-accent-soft: rgba(14, 165, 233, 0.1);
+  --tao-accent-glow: rgba(14, 165, 233, 0.25);
+  --tao-border-subtle: rgba(15, 23, 42, 0.08);
+  --tao-border-strong: rgba(14, 165, 233, 0.32);
+  --tao-surface-card: rgba(248, 250, 252, 0.85);
+  --tao-surface-elevated: rgba(255, 255, 255, 0.82);
+  --tao-spotlight: rgba(14, 165, 233, 0.08);
 }
 
-/* 代码字体 */
+.dark {
+  --tao-accent: #38bdf8;
+  --tao-accent-2: #818cf8;
+  --tao-accent-soft: rgba(56, 189, 248, 0.12);
+  --tao-accent-glow: rgba(56, 189, 248, 0.3);
+  --tao-border-subtle: rgba(148, 163, 184, 0.14);
+  --tao-border-strong: rgba(56, 189, 248, 0.36);
+  --tao-surface-card: rgba(13, 20, 36, 0.68);
+  --tao-surface-elevated: rgba(15, 23, 42, 0.78);
+  --tao-spotlight: rgba(56, 189, 248, 0.14);
+}
+
+/* ---------- 1. 字体与基础阅读排版 ---------- */
 code, pre, kbd, samp {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
 }
 
-/* 正文与标题颜色 */
 body, #content {
-  color: #030710;
+  color: #0f172a;
 }
 
 .dark body, .dark #content {
-  color: #ffffff;
+  color: #e2e8f0;
+  background-color: #060911;
 }
 
-/* 提示块配色 */
+#content p,
+#content li,
+.prose p,
+.prose li {
+  line-height: 1.78;
+}
+
+/* ---------- 2. 深空极光环境层与 Canvas 星空 ---------- */
+#tao-ambient-bg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -2;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.dark #tao-ambient-bg {
+  opacity: 1;
+  background-color: #060911;
+  background-image:
+    radial-gradient(ellipse 64% 72% at 50% 52%, rgba(6, 9, 17, 0.76) 20%, transparent 95%),
+    radial-gradient(ellipse 80% 48% at 50% -8%, rgba(56, 189, 248, 0.17), transparent 72%),
+    radial-gradient(circle at 84% 16%, rgba(129, 140, 248, 0.13), transparent 45%),
+    radial-gradient(rgba(148, 163, 184, 0.085) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px;
+}
+
+#tao-space-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.dark #tao-space-canvas {
+  opacity: 0.92;
+}
+
+/* 让 Mintlify 默认深色整页背景透明，露出极光星空层 */
+.dark div.z-0.absolute.inset-0.bg-background-light,
+.dark div.z-0.fixed.inset-0.bg-background-light {
+  background-color: transparent !important;
+}
+
+/* ---------- 3. 顶部霓虹阅读进度条 ---------- */
+#tao-reading-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 2.5px;
+  width: 0%;
+  z-index: 9999;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--tao-accent), var(--tao-accent-2), var(--tao-accent));
+  box-shadow: 0 0 10px var(--tao-accent-glow);
+  transition: width 0.08s linear, opacity 0.25s ease;
+}
+
+/* ---------- 4. 毛玻璃导航栏 ---------- */
+#navbar {
+  backdrop-filter: blur(16px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(150%) !important;
+}
+
+.dark #navbar {
+  background-color: rgba(6, 9, 17, 0.76) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12) !important;
+  box-shadow: 0 1px 0 0 rgba(56, 189, 248, 0.08);
+}
+
+/* Copy page 按钮组改为精致胶囊圆角 */
+[data-layout-item="page-actions"][data-component-item="button-group"],
+[data-layout-item="page-actions"][data-component-item="button-group"]::after {
+  border-radius: 9999px !important;
+}
+
+.dark [data-layout-item="page-actions"][data-component-item="button-group"] {
+  background-color: rgba(14, 21, 38, 0.72) !important;
+  border-color: var(--tao-border-subtle) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* ---------- 5. 主标题防孤字折行 & 极光渐变 ---------- */
+#header h1,
+#page-title,
+article h1 {
+  text-wrap: balance;
+  line-height: 1.26 !important;
+  letter-spacing: -0.02em;
+}
+
+.dark #header h1,
+.dark #page-title {
+  background: linear-gradient(135deg, #ffffff 0%, #bae6fd 58%, #a5b4fc 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* 给标题留足宽度，避免 Copy page 挤压导致中文单字换行 */
+#header > div:has([data-layout-item="page-actions"]) {
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+/* ---------- 6. 左侧边栏悬停与激活微光 ---------- */
+#sidebar a,
+#sidebar-content a {
+  border-radius: 0.5rem;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.dark #sidebar a:hover,
+.dark #sidebar-content a:hover {
+  background-color: rgba(56, 189, 248, 0.07);
+}
+
+.dark #sidebar a[aria-current="page"],
+.dark #sidebar-content a[aria-current="page"],
+.dark #sidebar a[data-active="true"] {
+  position: relative;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.15), rgba(56, 189, 248, 0.04)) !important;
+  color: #7dd3fc !important;
+  box-shadow: inset 2.5px 0 0 #38bdf8;
+}
+
+/* ---------- 7. 正文标题锚点装饰 ---------- */
+.dark #content h2,
+.dark .prose h2 {
+  color: #f8fafc;
+  letter-spacing: -0.015em;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+/* ---------- 8. 玻璃态表格优化 ---------- */
+#content table,
+.prose table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--tao-border-subtle);
+}
+
+.dark #content table,
+.dark .prose table {
+  background-color: var(--tao-surface-card);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px -15px rgba(0, 0, 0, 0.6);
+}
+
+.dark #content table thead tr,
+.dark .prose table thead tr {
+  background-color: rgba(56, 189, 248, 0.06);
+}
+
+#content table th,
+#content table td,
+.prose table th,
+.prose table td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--tao-border-subtle);
+}
+
+#content table tbody tr:last-child td,
+.prose table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+#content table tbody tr,
+.prose table tbody tr {
+  transition: background-color 0.18s ease;
+}
+
+.dark #content table tbody tr:hover,
+.dark .prose table tbody tr:hover {
+  background-color: rgba(56, 189, 248, 0.05);
+}
+
+/* ---------- 9. 代码块质感升级 ---------- */
+.dark [data-component-part="code-block"],
+.dark #content pre,
+.dark .prose pre {
+  background-color: rgba(9, 13, 24, 0.9) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.7);
+  transition: border-color 0.25s ease;
+}
+
+.dark [data-component-part="code-block"]:hover,
+.dark #content pre:hover,
+.dark .prose pre:hover {
+  border-color: rgba(56, 189, 248, 0.3) !important;
+}
+
+/* ---------- 10. Callout 提示块：霓虹侧边条 + 毛玻璃 ---------- */
+[data-callout-type] {
+  position: relative;
+  border-radius: 12px !important;
+  border-width: 1px !important;
+  border-left-width: 3.5px !important;
+  backdrop-filter: blur(10px);
+  transition: transform 0.2s ease, box-shadow 0.25s ease;
+}
+
 [data-callout-type] :is(h1, h2, h3, h4) {
   color: inherit !important;
 }
 
+/* Note */
 [data-callout-type="note"] {
-  background-color: #e0edf8 !important;
-  border-color: #7ba3c9 !important;
+  background-color: #f0f9ff !important;
+  border-color: #bae6fd !important;
+  border-left-color: #0284c7 !important;
 }
 
 [data-callout-type="note"] [data-component-part="callout-content"],
 [data-callout-type="note"] [data-component-part="callout-content"] * {
-  color: #1e3a52 !important;
+  color: #0c4a6e !important;
 }
 
 [data-callout-type="note"] [data-component-part="callout-icon"] svg {
-  color: #2c5282 !important;
+  color: #0284c7 !important;
 }
 
 .dark [data-callout-type="note"] {
-  background-color: #2a3f5f !important;
-  border-color: #3d5a80 !important;
+  background-color: rgba(56, 189, 248, 0.08) !important;
+  border-color: rgba(56, 189, 248, 0.2) !important;
+  border-left-color: #38bdf8 !important;
 }
 
 .dark [data-callout-type="note"] [data-component-part="callout-content"],
 .dark [data-callout-type="note"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="note"] [data-component-part="callout-icon"] svg {
-  color: #d6eeff !important;
+  color: #e0f2fe !important;
 }
 
+/* Tip / Check */
 [data-callout-type="tip"],
 [data-callout-type="check"] {
-  background-color: #d4e8a8 !important;
-  border-color: #8da042 !important;
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+  border-left-color: #059669 !important;
 }
 
 [data-callout-type="tip"] [data-component-part="callout-content"],
 [data-callout-type="tip"] [data-component-part="callout-content"] *,
 [data-callout-type="check"] [data-component-part="callout-content"],
 [data-callout-type="check"] [data-component-part="callout-content"] * {
-  color: #2d3319 !important;
+  color: #064e3b !important;
 }
 
 [data-callout-type="tip"] [data-component-part="callout-icon"] svg,
 [data-callout-type="check"] [data-component-part="callout-icon"] svg {
-  color: #5a6b1f !important;
+  color: #059669 !important;
 }
 
 .dark [data-callout-type="tip"],
 .dark [data-callout-type="check"] {
-  background-color: #2e3900 !important;
-  border-color: #6e8900 !important;
+  background-color: rgba(45, 212, 191, 0.08) !important;
+  border-color: rgba(45, 212, 191, 0.22) !important;
+  border-left-color: #2dd4bf !important;
 }
 
 .dark [data-callout-type="tip"] [data-component-part="callout-content"],
 .dark [data-callout-type="tip"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="check"] [data-component-part="callout-content"],
-.dark [data-callout-type="check"] [data-component-part="callout-content"] * {
-  color: #c3e796 !important;
-}
-
+.dark [data-callout-type="check"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="tip"] [data-component-part="callout-icon"] svg,
 .dark [data-callout-type="check"] [data-component-part="callout-icon"] svg {
-  color: #c3e796 !important;
+  color: #ccfbf1 !important;
 }
 
+/* Info */
 [data-callout-type="info"] {
-  background-color: #fafafa !important;
-  border-color: #d1d5db !important;
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  border-left-color: #64748b !important;
 }
 
 [data-callout-type="info"] [data-component-part="callout-content"],
 [data-callout-type="info"] [data-component-part="callout-content"] * {
-  color: #374151 !important;
+  color: #334155 !important;
 }
 
 [data-callout-type="info"] [data-component-part="callout-icon"] svg {
-  color: #6b7280 !important;
+  color: #64748b !important;
 }
 
 .dark [data-callout-type="info"] {
-  background-color: #27272a !important;
-  border-color: #52525b !important;
+  background-color: rgba(129, 140, 248, 0.08) !important;
+  border-color: rgba(129, 140, 248, 0.22) !important;
+  border-left-color: #818cf8 !important;
 }
 
 .dark [data-callout-type="info"] [data-component-part="callout-content"],
 .dark [data-callout-type="info"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="info"] [data-component-part="callout-icon"] svg {
-  color: #d4d4d8 !important;
+  color: #e0e7ff !important;
 }
 
+/* Warning */
 [data-callout-type="warning"] {
-  background-color: #fef3c7 !important;
-  border-color: #d97706 !important;
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+  border-left-color: #d97706 !important;
 }
 
 [data-callout-type="warning"] [data-component-part="callout-content"],
@@ -122,112 +362,128 @@ body, #content {
 }
 
 [data-callout-type="warning"] [data-component-part="callout-icon"] svg {
-  color: #b45309 !important;
+  color: #d97706 !important;
 }
 
 .dark [data-callout-type="warning"] {
-  background-color: #5c3a0e !important;
-  border-color: #b45309 !important;
+  background-color: rgba(245, 158, 11, 0.09) !important;
+  border-color: rgba(245, 158, 11, 0.24) !important;
+  border-left-color: #fbbf24 !important;
 }
 
 .dark [data-callout-type="warning"] [data-component-part="callout-content"],
 .dark [data-callout-type="warning"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="warning"] [data-component-part="callout-icon"] svg {
-  color: #fde68a !important;
+  color: #fef3c7 !important;
 }
 
+/* Danger */
 [data-callout-type="danger"] {
-  background-color: #fce8e6 !important;
-  border-color: #c75a52 !important;
+  background-color: #fef2f2 !important;
+  border-color: #fecaca !important;
+  border-left-color: #dc2626 !important;
 }
 
 [data-callout-type="danger"] [data-component-part="callout-content"],
 [data-callout-type="danger"] [data-component-part="callout-content"] * {
-  color: #7d2a24 !important;
+  color: #7f1d1d !important;
 }
 
 [data-callout-type="danger"] [data-component-part="callout-icon"] svg {
-  color: #b91c1c !important;
+  color: #dc2626 !important;
 }
 
 .dark [data-callout-type="danger"] {
-  background-color: rgb(239 68 68 / 0.15) !important;
-  border-color: rgb(239 68 68 / 0.4) !important;
+  background-color: rgba(244, 63, 94, 0.1) !important;
+  border-color: rgba(244, 63, 94, 0.28) !important;
+  border-left-color: #fb7185 !important;
 }
 
 .dark [data-callout-type="danger"] [data-component-part="callout-content"],
-.dark [data-callout-type="danger"] [data-component-part="callout-content"] * {
-  color: #fecaca !important;
-}
-
+.dark [data-callout-type="danger"] [data-component-part="callout-content"] *,
 .dark [data-callout-type="danger"] [data-component-part="callout-icon"] svg {
-  color: #fca5a5 !important;
-}
-/* ---------- 流星雨背景特效 ---------- */
-:root {
-  --meteor-color: rgba(22, 31, 52, 0.45);
-  --meteor-glow: rgba(22, 31, 52, 0.18);
+  color: #ffe4e6 !important;
 }
 
-.dark {
-  --meteor-color: rgba(127, 200, 255, 0.7);
-  --meteor-glow: rgba(127, 200, 255, 0.3);
-}
-
-#meteor-shower {
-  position: fixed;
-  inset: 0;
+/* ---------- 11. 聚光灯卡片 (Spotlight Hover Cards) ---------- */
+.card,
+[data-component-part="card"] {
+  position: relative;
   overflow: hidden;
-  pointer-events: none;
-  z-index: -1;
+  border-radius: 16px !important;
+  border: 1px solid var(--tao-border-subtle) !important;
+  background: var(--tao-surface-card) !important;
+  backdrop-filter: blur(12px);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.26s ease, box-shadow 0.26s ease !important;
 }
 
-.dark body {
-  background-color: #030710;
-}
-
-/* 深色模式：夜空背景图铺在流星层上（位于内容下方） */
-.dark #meteor-shower {
-  background-image:
-    linear-gradient(rgba(3, 7, 16, 0.35), rgba(3, 7, 16, 0.6)),
-    url('/images/星空.jpeg');
-  background-size: cover;
-  background-position: center bottom;
-  background-repeat: no-repeat;
-}
-
-/* 让主题的整页纯色背景层透明，露出夜空图 */
-.dark div.z-0.absolute.inset-0.bg-background-light {
-  background-color: transparent;
-}
-
-#meteor-shower .meteor {
+.card::before,
+[data-component-part="card"]::before {
+  content: "";
   position: absolute;
-  width: 2px;
-  height: var(--meteor-length, 120px);
-  border-radius: 999px;
-  background: linear-gradient(to bottom, transparent 0%, var(--meteor-color) 100%);
-  filter: drop-shadow(0 0 4px var(--meteor-glow));
+  inset: 0;
+  background: radial-gradient(
+    420px circle at var(--mouse-x, -300px) var(--mouse-y, -300px),
+    var(--tao-spotlight),
+    transparent 65%
+  );
   opacity: 0;
-  animation-name: meteor-fall;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+  z-index: 0;
 }
 
-@keyframes meteor-fall {
-  0% {
+.card:hover::before,
+[data-component-part="card"]:hover::before {
+  opacity: 1;
+}
+
+.card:hover,
+[data-component-part="card"]:hover {
+  transform: translateY(-2px);
+  border-color: var(--tao-border-strong) !important;
+  box-shadow: 0 14px 32px -12px rgba(2, 132, 199, 0.22);
+}
+
+.dark .card:hover,
+.dark [data-component-part="card"]:hover {
+  box-shadow: 0 16px 36px -14px rgba(56, 189, 248, 0.2);
+}
+
+/* ---------- 12. 右侧目录平滑过渡 ---------- */
+#table-of-contents a {
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+#table-of-contents a:hover {
+  transform: translateX(2px);
+}
+
+/* ---------- 13. 页面入场微动画 ---------- */
+@keyframes taoFadeUp {
+  from {
     opacity: 0;
-    transform: translate3d(0, 0, 0) rotate(-45deg);
+    transform: translateY(8px);
   }
-  8% {
+  to {
     opacity: 1;
+    transform: translateY(0);
   }
-  70% {
-    opacity: 0.9;
+}
+
+.tao-enter {
+  animation: taoFadeUp 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tao-enter,
+  .card,
+  [data-component-part="card"],
+  #tao-reading-progress {
+    animation: none !important;
+    transition: none !important;
   }
-  100% {
-    opacity: 0;
-    transform: translate3d(70vw, 70vw, 0) rotate(-45deg);
+  #tao-space-canvas {
+    display: none !important;
   }
 }

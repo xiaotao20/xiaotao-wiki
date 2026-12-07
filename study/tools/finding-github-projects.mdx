@@ -1,0 +1,143 @@
+---
+title: "如何在 GitHub 上找到高质量项目"
+sidebarTitle: "GitHub 高质量项目检索"
+description: "从搜索语法到质量评估，快速筛选值得学习或使用的开源项目"
+---
+
+GitHub 上有上亿个仓库，大多数并不值得花时间。这篇教程整理一套从「搜得准」到「判得快」的方法，帮助你在几分钟内筛掉噪音、找到真正有价值的项目。
+
+## 先想清楚要找什么
+
+不同的目的，筛选标准完全不同：
+
+| 目的 | 重点关注 |
+| --- | --- |
+| 学习代码和架构 | 代码组织、文档质量、测试覆盖，stars 多少不重要 |
+| 直接引入项目 | 维护活跃度、许可证、依赖数量、社区响应速度 |
+| 找轮子替换现有方案 | 功能覆盖、迁移成本、发布节奏、长期维护承诺 |
+| 练手或贡献代码 | 是否有 good first issue、维护者是否欢迎外部 PR |
+
+<Note>
+  stars 只是「有多少人点过收藏」，它衡量的是知名度和一时热度，不代表代码质量或维护状态。
+</Note>
+
+## 掌握搜索语法
+
+GitHub 搜索栏支持限定符组合，比按关键词碰运气高效得多。
+
+```text
+# 活跃维护的高星 Python RAG 项目
+rag language:python stars:>1000 pushed:>2026-06-01
+
+# 按 stars 排序，排除已归档仓库
+topic:llm archived:false sort:stars
+
+# 最近一年新建、上升较快的项目
+topic:agent created:>2025-06-01 sort:stars
+```
+
+常用限定符：
+
+| 限定符 | 作用 | 示例 |
+| --- | --- | --- |
+| `language:` | 按主语言过滤 | `language:python` |
+| `stars:` | 按 star 数过滤，支持范围 | `stars:1000..5000` |
+| `pushed:` | 最近一次推送时间 | `pushed:>2026-01-01` |
+| `created:` | 仓库创建时间 | `created:<2023-01-01` |
+| `topic:` | 按 GitHub Topic 标签过滤 | `topic:rag` |
+| `license:` | 按许可证过滤 | `license:mit` |
+| `archived:` | 是否包含归档仓库 | `archived:false` |
+| `in:` | 限定关键词出现在哪里 | `in:name,description,readme` |
+| `sort:` | 结果排序方式 | `sort:stars`、`sort:updated` |
+| `good-first-issues:` | 适合新手的 issue 数量 | `good-first-issues:>5` |
+| `user:` / `org:` | 限定个人或组织 | `org:langchain-ai` |
+
+<Warning>
+  搜索时尽量加上 `pushed:>近期日期` 和 `archived:false`，这两个条件能直接过滤掉大量「看着不错但已经死掉」的仓库。
+</Warning>
+
+## 一眼判断质量
+
+搜索结果里先看仓库页的这几个信号：
+
+| 正面信号 | 警示信号 |
+| --- | --- |
+| 最近 3 个月内有提交或发布 | 一年以上没有提交 |
+| issue 有人回复、有明确关闭状态 | issue 大量堆积、无人回应 |
+| 多个贡献者，不是单人长期独撑 | 核心维护者突然消失且没有交接 |
+| README 有快速开始、截图和完整示例 | README 只有一句口号或几张截图 |
+| 有 CI 徽章、测试目录和发布说明 | 没有任何测试，也没有发布记录 |
+| 明确的开源许可证 | LICENSE 缺失（默认保留所有权利，不能直接用） |
+| 被知名项目依赖（Dependency graph 的 Used by） | star 很多但几乎没有被依赖 |
+| 有 SECURITY.md、依赖机器人更新 | 依赖长期不更新，存在已知漏洞 |
+
+<AccordionGroup>
+  <Accordion title="stars 能说明什么？">
+    说明项目有一定知名度，但可能是一次热点带来的收藏潮。还要看 star 增长曲线是否平滑、issue
+    活跃度和实际使用量（下载量、被依赖数）。
+  </Accordion>
+  <Accordion title="为什么「被依赖数」比 stars 更可信？">
+    其他项目把它写进依赖并长期使用，意味着它经过了真实工程场景的检验。npm、PyPI 的页面和 GitHub
+    的 Dependency graph 都能看到大致规模。
+  </Accordion>
+  <Accordion title="fork 数高一定好吗？">
+    不一定。高 fork 可能意味着大量团队在做二次开发，也可能只是教程类项目被大量复制。要结合 fork
+    后的活跃度判断。
+  </Accordion>
+</AccordionGroup>
+
+## 十分钟初筛流程
+
+对候选项目按顺序快速过一遍：
+
+<Steps>
+  <Step title="读 README 前两屏">
+    看它解决什么问题、快速开始能不能三步跑起来、有没有清晰的截图或示例。
+  </Step>
+  <Step title="看 Releases">
+    最近一次发布是什么时候？版本号是否在持续迭代？发布说明是否认真？
+  </Step>
+  <Step title="翻 Issues">
+    搜索 `is:issue label:bug` 或直接看最近的 issue，观察维护者的回复速度和态度。
+  </Step>
+  <Step title="看贡献者">
+    贡献者人数、提交分布是否集中在一个人身上。单人项目不是不能用，但要评估风险。
+  </Step>
+  <Step title="检查许可证和依赖">
+    许可证是否允许你的使用场景；依赖数量是否过多，是否引入了长期不维护的包。
+  </Step>
+</Steps>
+
+## 三十分钟动手验证
+
+文档说得再好，不如本地跑一遍：
+
+1. 用虚拟环境或 Docker 隔离安装，不要污染系统环境。
+2. 跑通 README 里的最小示例，记录卡住的步骤。
+3. 运行项目自带的测试，看看失败比例。
+4. 故意传错参数或断网，观察错误提示是否清晰。
+5. 在 issue 里搜索你要用的功能，看看有没有已知坑。
+
+<Check>
+  如果一个项目三十分钟内跑不通最小示例，文档也没有解释常见问题，那它在生产中大概率也会让你花更多时间。
+</Check>
+
+## 更多发现渠道
+
+- **GitHub Trending**：按语言和时间段看当天、本周的热门项目，适合发现新东西。
+- **GitHub Topics**：按 `topic:llm`、`topic:rag` 等标签浏览，比搜索更聚焦。
+- **Awesome 清单**：各领域都有社区维护的精选列表，适合系统性地了解一个方向。
+- **OSS Insight / Star History**：看 star 增长曲线、贡献者趋势，判断项目是在上升还是早已停滞。
+- **包管理器热度**：npm trends、PyPI 下载量可以反映真实使用规模。
+- **社区讨论**：Hacker News、Reddit、中文社区的 HelloGitHub 等渠道经常有高质量推荐。
+- **反向查找**：从你正在用的框架入手，看它依赖了哪些库，往往能找到同生态里的可靠项目。
+
+## 安全提醒
+
+<Warning>
+  不要直接在生产机器上运行陌生项目的安装脚本或 `curl | bash`；安装前检查包名是否与官方一致，防止仿冒包；生产依赖锁定版本并定期审计，开源软件同样存在供应链风险。
+</Warning>
+
+<Note>
+  相关笔记：[Git 常用命令与本地仓库更新](/study/tools/git-commands)。
+</Note>
