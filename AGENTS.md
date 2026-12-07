@@ -39,7 +39,7 @@
 - Code formatting for file names, commands, paths, and code references
 - 页面 frontmatter 只写 `title` 和 `description`，不使用 `icon` 字段
 - `docs.json` 的导航分组同样不使用 `icon` 字段
-- 主题为 aspen（只有 v1，不加 `themeVersion`）；导航用顶部标签页（tabs）划分 首页 / 编程 / 人工智能 / 笔记
+- 主题为 aspen（只有 v1，不加 `themeVersion`）；导航用顶部标签页（tabs）划分 首页 / 编程 / 人工智能 / 学习笔记
 - 字体：正文 Inter，标题 Inter Tight；提示块配色在 `style.css` 中定义
 - 首页入口用 `<Columns>` + `<Card>`，卡片带 `icon` 和 `cta`
 - 明暗背景在 `docs.json` 的 `background.color.light` / `background.color.dark` 中调整

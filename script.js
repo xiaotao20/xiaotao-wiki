@@ -152,11 +152,128 @@
     target.classList.add('tao-enter');
   }
 
+  // 顶部下拉菜单的子项名称
+  function getSubmenuName(path) {
+    const submenus = {
+      '/ai/overview': '大模型基础',
+      '/ai/llm-basics': '大模型基础',
+      '/ai/langchain': 'LangChain',
+      '/ai/langgraph': 'LangGraph',
+      '/ai/skills': '工具（Skill）',
+      '/ai/prompt-engineering': '提示词'
+    };
+    return submenus[path] || null;
+  }
+
+  // 5. 页面面包屑：补充当前页面来自哪个顶部菜单
+  function ensureBreadcrumb() {
+    const header = document.getElementById('header');
+    if (!header) return;
+
+    const path = window.location.pathname;
+    const tabs = [
+      { prefix: '/programming', name: '编程', href: '/programming/overview' },
+      { prefix: '/ai', name: '人工智能', href: '/ai/overview' },
+      { prefix: '/study', name: '学习笔记', href: '/study/overview' }
+    ];
+    const tab = tabs.find(t => path.startsWith(t.prefix)) || { name: '首页', href: '/' };
+    const submenu = getSubmenuName(path);
+
+    let nav = header.querySelector('nav[aria-label="Breadcrumb"]');
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.setAttribute('aria-label', 'Breadcrumb');
+      const ol = document.createElement('ol');
+      ol.className = 'breadcrumb-list flex flex-row items-center gap-1.5 list-none m-0 p-0';
+      nav.appendChild(ol);
+      const mount = header.firstElementChild || header;
+      mount.insertBefore(nav, mount.firstChild);
+    }
+
+    const ol = nav.querySelector('ol');
+    if (!ol) return;
+
+    let li = ol.querySelector('[data-tao-tab]');
+    if (!li) {
+      li = document.createElement('li');
+      li.setAttribute('data-tao-tab', 'true');
+      li.className = 'breadcrumb-item inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400';
+      li.innerHTML = '<a class="tao-breadcrumb-link" href=""></a>';
+      ol.insertBefore(li, ol.firstChild);
+    }
+    const link = li.querySelector('a');
+    link.href = tab.href;
+    link.textContent = tab.name;
+
+    // Mintlify 自带的分组项（如 Java、JVM）
+    const groupItems = [...ol.children].filter(child => child !== li && !child.hasAttribute('data-tao-submenu'));
+
+    // 下拉菜单页面没有分组项，补一个子菜单项
+    let subLi = ol.querySelector('[data-tao-submenu]');
+    if (submenu && groupItems.length === 0) {
+      if (!subLi) {
+        subLi = document.createElement('li');
+        subLi.setAttribute('data-tao-submenu', 'true');
+        subLi.className = 'breadcrumb-item inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400';
+        ol.insertBefore(subLi, li.nextSibling);
+      }
+      subLi.textContent = submenu;
+    } else if (subLi) {
+      subLi.remove();
+      subLi = null;
+    }
+
+    // 后面还有面包屑项时才显示分隔符
+    const sep = li.querySelector('.tao-breadcrumb-sep');
+    const hasNext = [...ol.children].some(child => child !== li);
+    if (hasNext && !sep) {
+      const span = document.createElement('span');
+      span.className = 'tao-breadcrumb-sep';
+      span.setAttribute('aria-hidden', 'true');
+      span.textContent = '/';
+      li.appendChild(span);
+    } else if (!hasNext && sep) {
+      sep.remove();
+    }
+  }
+
+  // 6. 侧边栏顶部显示当前下拉菜单的名称
+  function ensureSidebarSubmenuTitle() {
+    const sidebar = document.getElementById('sidebar-content') || document.querySelector('[data-layout-item="sidebar"]');
+    if (!sidebar) return;
+    const content = sidebar.querySelector('[data-component-part="scroll-area-content"]');
+    if (!content) return;
+
+    const submenu = getSubmenuName(window.location.pathname);
+    let header = content.querySelector('[data-tao-sidebar-title]');
+
+    if (!submenu) {
+      if (header) header.remove();
+      return;
+    }
+
+    const firstGroup = content.querySelector('ul.sidebar-group');
+    if (!firstGroup) return;
+
+    if (!header) {
+      header = document.createElement('div');
+      header.setAttribute('data-tao-sidebar-title', 'true');
+      header.className = 'sidebar-group-header flex items-center gap-2.5 pl-4 mb-3.5 lg:mb-2.5 font-semibold text-gray-900 dark:text-gray-200 text-xs';
+      header.innerHTML = '<h3 class="sidebar-title text-[length:inherit] font-[inherit] leading-[inherit]"><span></span></h3>';
+      firstGroup.parentNode.insertBefore(header, firstGroup);
+    }
+
+    const label = header.querySelector('span');
+    if (label) label.textContent = submenu;
+  }
+
   function initAll() {
     ensureAmbientLayers();
     ensureReadingProgress();
     bindSpotlightCards();
     triggerEnterAnimation();
+    ensureBreadcrumb();
+    ensureSidebarSubmenuTitle();
   }
 
   if (document.readyState === 'loading') {

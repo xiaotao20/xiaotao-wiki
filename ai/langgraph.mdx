@@ -1,0 +1,59 @@
+---
+title: "LangGraph 入门"
+description: "用状态图编排多步骤、可中断的 Agent 流程。"
+---
+
+## 为什么需要 LangGraph
+
+当流程需要循环、分支、人工确认或跨轮次记忆时，线性链就不够用了。LangGraph 用「状态 + 图」描述流程：节点是函数，边决定下一步走向。
+
+## 核心概念
+
+| 概念 | 含义 |
+| --- | --- |
+| State | 在节点之间传递的共享状态 |
+| Node | 一个处理函数，读取并更新状态 |
+| Edge | 节点之间的连接，可以是条件边 |
+| Checkpoint | 保存执行状态，支持中断与恢复 |
+
+## 最小示例
+
+```python
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
+
+class State(TypedDict):
+    question: str
+    answer: str
+
+def answer(state: State) -> dict:
+    return {"answer": f"回答：{state['question']}"}
+
+graph = StateGraph(State)
+graph.add_node("answer", answer)
+graph.add_edge(START, "answer")
+graph.add_edge("answer", END)
+
+app = graph.compile()
+print(app.invoke({"question": "什么是状态图？"}))
+```
+
+## 常见用途
+
+```mermaid
+flowchart LR
+    START --> A[规划]
+    A --> B[执行]
+    B --> C{结果满意?}
+    C -- 否 --> A
+    C -- 是 --> END
+```
+
+- **多 Agent 协作**：每个节点是一类角色
+- **人工介入**：在关键节点中断，等待确认后恢复
+- **长流程任务**：用 checkpoint 支持断点续跑
+
+## 延伸阅读
+
+- [LangGraph 实战笔记](/study/ai-apps/langgraph-basics)
+- [LangChain 入门](/ai/langchain)

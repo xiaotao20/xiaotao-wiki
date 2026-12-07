@@ -29,6 +29,9 @@
       "dark": "#060911"
     }
   },
+  "styling": {
+    "eyebrows": "breadcrumbs"
+  },
   "favicon": "/favicon.svg",
   "navigation": {
     "tabs": [
@@ -75,36 +78,36 @@
       },
       {
         "tab": "人工智能",
-        "groups": [
+        "menu": [
           {
-            "group": "开始",
+            "item": "大模型基础",
             "pages": [
-              "ai/overview"
+              "ai/overview",
+              "ai/llm-basics"
             ]
           },
           {
-            "group": "主题",
+            "item": "LangChain",
             "pages": [
-              "ai/llm-basics",
+              "ai/langchain"
+            ]
+          },
+          {
+            "item": "LangGraph",
+            "pages": [
+              "ai/langgraph"
+            ]
+          },
+          {
+            "item": "工具（Skill）",
+            "pages": [
+              "ai/skills"
+            ]
+          },
+          {
+            "item": "提示词",
+            "pages": [
               "ai/prompt-engineering"
-            ]
-          }
-        ]
-      },
-      {
-        "tab": "笔记",
-        "groups": [
-          {
-            "group": "开始",
-            "pages": [
-              "notes/overview"
-            ]
-          },
-          {
-            "group": "主题",
-            "pages": [
-              "notes/reading",
-              "notes/productivity"
             ]
           }
         ]

@@ -487,3 +487,18 @@ article h1 {
     display: none !important;
   }
 }
+
+/* ---------- 页面面包屑：当前菜单 / 分组 ---------- */
+.tao-breadcrumb-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.tao-breadcrumb-link:hover {
+  color: var(--tao-accent);
+  text-decoration: none;
+}
+
+.tao-breadcrumb-sep {
+  opacity: 0.55;
+}

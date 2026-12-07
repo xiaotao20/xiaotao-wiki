@@ -1,0 +1,57 @@
+---
+title: "LangChain 入门"
+description: "用 LangChain 组合模型、提示词、检索器和工具，快速搭建 LLM 应用。"
+---
+
+## 什么是 LangChain
+
+LangChain 是构建大语言模型应用的开发框架，核心价值是把「模型 + 提示词 + 数据 + 工具」组合成可复用的链。它本身不是模型，而是一层编排层。
+
+## 核心组件
+
+| 组件 | 作用 |
+| --- | --- |
+| Models | 统一不同模型提供商的调用接口 |
+| Prompts | 提示词模板与变量填充 |
+| Chains | 把多个步骤串联成一条执行流程 |
+| Retrievers | 从向量库或文档中检索上下文（RAG） |
+| Tools | 让模型调用外部函数 |
+| Memory | 在对话中保留历史信息 |
+
+一次典型的调用流程：
+
+```mermaid
+flowchart LR
+    A[用户输入] --> B[提示词模板]
+    B --> C[大模型]
+    C --> D[输出解析]
+```
+
+## 最小示例
+
+```python
+from langchain_openai import ChatOpenAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+prompt = ChatPromptTemplate.from_template("用一句话解释：{topic}")
+chain = prompt | ChatOpenAI(model="gpt-4o-mini") | StrOutputParser()
+
+print(chain.invoke({"topic": "向量数据库"}))
+```
+
+<Note>
+  模型名称只是示例，换成你实际使用的模型和供应商即可。
+</Note>
+
+## 常见使用场景
+
+- **RAG**：把文档切块、向量化，检索后拼进提示词
+- **工具调用**：让模型选择并调用外部函数
+- **多步骤流程**：把复杂任务拆成多个链依次执行
+
+## 延伸阅读
+
+- [LangGraph 入门](/ai/langgraph)：需要状态管理和多角色协作时使用
+- [工具与 Skill](/ai/skills)：让模型调用外部能力
+- [LangChain 练手项目](/study/ai-apps/langchain-bilibili-rag)：bilibili-rag 实战笔记
